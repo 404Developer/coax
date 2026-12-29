@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/coax-core", "crates/coax-wasm", "apps/desktop"]
+default-members = ["crates/coax-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+coax-core = { path = "crates/coax-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# The WebAssembly build ships inside TV packages; small and abort-on-panic.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = true
+panic = "abort"
+
+# Parsers are unusably slow at opt-level 0 on 400 MB guides.
+[profile.dev.package.coax-core]
+opt-level = 2

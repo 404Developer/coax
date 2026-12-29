@@ -1,0 +1,164 @@
+export interface Programme {
+  title: string
+  start: number
+  stop: number
+  subtitle?: string
+  desc?: string
+  category?: string
+  icon?: string
+  episode?: string
+  isNew?: boolean
+}
+
+export interface Channel {
+  id: string
+  provider: string
+  name: string
+  title: string
+  number: number
+  group: string
+  region?: string
+  quality?: string
+  logo?: string
+  favourite?: boolean
+  guided?: boolean
+  now?: Programme
+  next?: Programme
+}
+
+export interface GuideRow extends Channel {
+  programmes: Programme[]
+}
+
+export interface HomeRow {
+  id: string
+  title: string
+  group: string | null
+  items: Channel[]
+}
+
+export interface Category {
+  id: string
+  name: string
+  provider: string
+  count: number
+  hidden: boolean
+  pinned: boolean
+}
+
+export interface Field {
+  key: string
+  label: string
+  help: string
+  placeholder: string
+  kind: 'url' | 'text' | 'password'
+  secret: boolean
+  required: boolean
+}
+
+export interface Adapter {
+  id: string
+  label: string
+  about: string
+  fields: Field[]
+}
+
+export interface Source {
+  id: string
+  name: string
+  adapter: string
+  settings: Record<string, string>
+  epgUrls: string[]
+  usePlaylistEpg: boolean
+  playlistRefreshMin: number
+  epgRefreshMin: number
+  maxConnections: number
+  reservedConnections: number
+  previews: boolean
+  streamFormat: 'auto' | 'ts' | 'hls'
+  userAgent: string
+  epgShiftMin: number
+  enabled: boolean
+}
+
+export interface SourceState extends Source {
+  stats: { channels: number; groups: number; onDemand: number; programmes: number; linked: number; hasPlaylistEpg: boolean }
+  status: { playlistAt: number; playlistError: string | null; epgAt: number; epgError: string | null }
+}
+
+export interface Prefs {
+  previews: boolean
+  previewDelayMs: number
+  clock: 'auto' | '12' | '24'
+  hiddenGroups: string[]
+  pinnedGroups: string[]
+  intro: boolean
+  volume: number
+}
+
+export interface AppState {
+  providers: SourceState[]
+  adapters: Adapter[]
+  prefs: Prefs
+  favourites: string[]
+  recents: string[]
+}
+
+export interface Filter {
+  group?: string
+  list?: 'favourites' | 'recents'
+  provider?: string
+  guided?: boolean
+}
+
+export interface Progress {
+  id: string
+  stage: 'playlist' | 'guide'
+  /** Channels or programmes read so far. */
+  count: number
+  bytes: number
+  done?: boolean
+}
+
+export type FailureKind = 'limit' | 'auth' | 'missing' | 'server' | 'offline' | 'format'
+
+export class StreamFailure extends Error {
+  kind: FailureKind
+  constructor(kind: FailureKind, message: string) {
+    super(message)
+    this.kind = kind
+  }
+}
+
+/** What a player needs to start. Private links appear only on the TV apps. */
+export interface OpenedStream {
+  token: string
+  url: string
+  kind: 'ts' | 'hls'
+  player: 'native' | 'mse'
+  othersOpen: boolean
+  headers?: Record<string, string>
+  /** Shown in the player when the stream had to be converted. */
+  converted?: string
+}
+
+export interface OpenOptions {
+  /** Ask the host to convert, after direct playback failed. */
+  convert?: boolean
+  /** Which candidate link to use, counting from 0. */
+  attempt?: number
+  /** Whether this app already has other streams open on the source. */
+  othersOpen: boolean
+}
+
+export interface Engine {
+  init(): Promise<void>
+  call<T>(method: string, params?: object): Promise<T>
+  refresh(id: string, what: { playlist: boolean; guide: boolean }, on: (p: Progress) => void): Promise<void>
+  /** Rejects promptly when `signal` aborts, with nothing left open. */
+  open(channel: string, options: OpenOptions, signal: AbortSignal): Promise<OpenedStream>
+  /** Resolves when the upstream connection is really closed. */
+  close(stream: OpenedStream): Promise<void>
+}
+
+export const now = () => Math.floor(Date.now() / 1000)

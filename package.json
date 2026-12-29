@@ -1,0 +1,36 @@
+{
+  "name": "coax",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A provider-agnostic live TV app for Windows, Android TV and LG webOS",
+  "scripts": {
+    "wasm": "node tools/build-wasm.mjs",
+    "ui:desktop": "vite build --mode desktop",
+    "ui:android": "npm run wasm && vite build --mode android",
+    "ui:webos": "npm run wasm && vite build --mode webos",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:core": "cargo test -p coax-core",
+    "mock": "node tools/mock-provider/server.mjs",
+    "desktop:dev": "node tools/fetch-ffmpeg.mjs && tauri dev",
+    "desktop:build": "node tools/fetch-ffmpeg.mjs && tauri build",
+    "android:build": "npm run ui:android && node tools/android.mjs assembleRelease",
+    "webos:build": "node tools/build-webos.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/outfit": "^6.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/node": "^26.6.12",
+    "@webos-tools/cli": "^3.2.6",
+    "binaryen": "^134.0.0",
+    "hls.js": "^1.7.5",
+    "mpegts.js": "^1.8.2",
+    "solid-js": "^1.9.21",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^5.1.2"
+  }
+}

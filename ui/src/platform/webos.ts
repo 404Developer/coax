@@ -1,0 +1,58 @@
+import type { Net } from '../engine/wasm'
+
+interface LunaRequest { onservicecallback: (message: string) => void; call(uri: string, params: string): void; cancel(): void }
+declare global {
+  interface Window {
+    PalmServiceBridge?: new () => LunaRequest
+    webOSSystem?: { platformBack?(): void }
+    PalmSystem?: { platformBack?(): void }
+  }
+}
+
+const SERVICE = 'luna://app.coaxtv.player.service'
+
+/** Starts the bundled service, which relays downloads the page may not make. */
+let relay: Promise<string | null> | null = null
+function startRelay(): Promise<string | null> {
+  relay ??= new Promise((resolve) => {
+    if (!window.PalmServiceBridge) return resolve(null)
+    const bridge = new window.PalmServiceBridge()
+    const timer = setTimeout(() => resolve(null), 6000)
+    bridge.onservicecallback = (message) => {
+      clearTimeout(timer)
+      const reply = JSON.parse(message) as { port?: number; key?: string }
+      resolve(reply.port ? `http://127.0.0.1:${reply.port}/${reply.key}` : null)
+    }
+    // A subscription keeps the service alive while Coax runs.
+    bridge.call(`${SERVICE}/start`, JSON.stringify({ subscribe: true }))
+  })
+  return relay
+}
+
+/**
+ * Packaged apps can usually read other origins directly, but that differs
+ * between webOS versions, so a refused request goes through the relay.
+ */
+export function webosNet(direct: Net): Net {
+  return {
+    async get(url, headers) {
+      const custom = Object.keys(headers).length > 0
+      if (!custom) {
+        try {
+          return await direct.get(url, headers)
+        } catch {
+          // Blocked or offline; the relay tells the two apart.
+        }
+      }
+      const base = await startRelay()
+      if (!base) return direct.get(url, headers)
+      return fetch(`${base}?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`)
+    },
+  }
+}
+
+export function exitApp() {
+  const system = window.webOSSystem ?? window.PalmSystem
+  if (system?.platformBack) system.platformBack()
+  else window.close()
+}

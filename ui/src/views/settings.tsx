@@ -1,0 +1,156 @@
+import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { Button, Mark } from '../components/brand'
+import { Choice, Toggle } from '../components/form'
+import type { Category, SourceState } from '../engine/types'
+import { ago, count } from '../format'
+import { focus, focusFirst } from '../nav/focus'
+import { onAction } from '../nav/keys'
+import { call, clock, platform, refresh, reload, revision, say, setPrefs, state, work } from '../store'
+import { SourceForm } from './source-form'
+
+type Section = 'sources' | 'viewing' | 'categories' | 'about'
+const SECTIONS: [Section, string][] = [['sources', 'Sources'], ['viewing', 'Viewing'], ['categories', 'Categories'], ['about', 'About Coax']]
+
+export const Settings = () => {
+  let side!: HTMLDivElement
+  let body!: HTMLDivElement
+  const [section, setSection] = createSignal<Section>('sources')
+  onMount(() => focusFirst(side))
+  onCleanup(onAction((action) => {
+    if (action !== 'back' || !body.contains(document.activeElement)) return false
+    return focus(side.querySelector<HTMLElement>('.is-active'))
+  }, 3))
+  return (
+    <div class="split">
+      <div class="side" ref={side}>
+        <For each={SECTIONS}>{([id, label]) => <button type="button" class="side__item" classList={{ 'is-active': section() === id }} data-f onClick={() => setSection(id)}>{label}</button>}</For>
+      </div>
+      <div class="settings" data-scroll="y" ref={body}>
+        <Show when={section() === 'sources'}><Sources /></Show>
+        <Show when={section() === 'viewing'}><Viewing /></Show>
+        <Show when={section() === 'categories'}><Categories /></Show>
+        <Show when={section() === 'about'}><About /></Show>
+      </div>
+    </div>
+  )
+}
+
+const Sources = () => {
+  let root!: HTMLDivElement
+  const [editing, setEditing] = createSignal<SourceState | 'new' | null>(null)
+  const [removing, setRemoving] = createSignal<string | null>(null)
+  createEffect(on(editing, () => queueMicrotask(() => focusFirst(root)), { defer: true }))
+  onCleanup(onAction((action) => {
+    if (action !== 'back' || !editing()) return false
+    setEditing(null)
+    return true
+  }, 4))
+  const update = (id: string, what: { playlist: boolean; guide: boolean }) => {
+    refresh(id, what).then(() => say('Source updated'), (error) => say(typeof error === 'string' ? error : (error as Error).message))
+  }
+  return (
+    <div ref={root}>
+      <Show when={editing()} fallback={
+        <>
+          <h1 class="page__title">Sources</h1>
+          <For each={state.providers} fallback={<p class="quiet">Add a playlist to start watching.</p>}>
+            {(s) => (
+              <div class="source">
+                <div class="source__head"><h2>{s.name}</h2><span class="quiet">{state.adapters.find((a) => a.id === s.adapter)?.label}</span></div>
+                <Show when={work[s.id]} fallback={
+                  <p class="source__facts">
+                    {count(s.stats.channels)} channels in {count(s.stats.groups)} categories. {s.stats.programmes ? `Guide covers ${count(s.stats.linked)} of them.` : 'No guide data.'}
+                    {' '}{s.maxConnections ? `${s.maxConnections} ${s.maxConnections === 1 ? 'stream' : 'streams'} at once.` : 'No stream limit.'}
+                    <small>Channels updated {ago(s.status.playlistAt, clock())}, guide {ago(s.status.epgAt, clock())}.{s.stats.onDemand ? ` ${count(s.stats.onDemand)} on-demand titles left out.` : ''}</small>
+                  </p>
+                }>
+                  {(p) => <p class="source__facts source__facts--busy">{p().stage === 'playlist' ? 'Loading channels' : 'Loading the guide'}{p().count ? `: ${count(p().count)}` : ''}<i class="bar" /></p>}
+                </Show>
+                <Show when={s.status.playlistError}><p class="form__error">Channels: {s.status.playlistError}{s.stats.channels ? ' The last good list is still in use.' : ''}</p></Show>
+                <Show when={s.status.epgError}><p class="form__error">Guide: {s.status.epgError}</p></Show>
+                <div class="buttons" data-nav="row">
+                  <Button label="Refresh now" disabled={!!work[s.id]} onPress={() => update(s.id, { playlist: true, guide: true })} />
+                  <Button label="Edit" onPress={() => setEditing(s)} />
+                  <Button label={s.enabled ? 'Turn off' : 'Turn on'} onPress={() => void call('source.save', { source: { ...s, enabled: !s.enabled } }).then(reload)} />
+                  <Button label={removing() === s.id ? 'Remove for good' : 'Remove'} active={removing() === s.id} onPress={() => {
+                    if (removing() !== s.id) return void setRemoving(s.id)
+                    void call('source.remove', { id: s.id }).then(reload).then(() => focusFirst(root))
+                  }} />
+                </div>
+              </div>
+            )}
+          </For>
+          <Button label="Add source" icon="plus" kind="primary" onPress={() => setEditing('new')} />
+        </>
+      }>
+        {(target) => (
+          <>
+            <h1 class="page__title">{target() === 'new' ? 'Add a source' : `Edit ${(target() as SourceState).name}`}</h1>
+            <SourceForm
+              source={target() === 'new' ? undefined : (target() as SourceState)} onCancel={() => setEditing(null)}
+              onSaved={(id, changed) => { setEditing(null); if (changed.playlist || changed.guide) update(id, changed) }}
+            />
+          </>
+        )}
+      </Show>
+    </div>
+  )
+}
+
+const Viewing = () => (
+  <div class="form">
+    <h1 class="page__title">Viewing</h1>
+    <Toggle label="Live previews" help="Plays a silent preview when you stay on a channel. Each preview uses one of the source’s streams." value={state.prefs.previews} onChange={(previews) => void setPrefs({ previews })} />
+    <Show when={state.prefs.previews}>
+      <Choice label="Start a preview after" value={state.prefs.previewDelayMs} options={[[500, '0.5 s'], [800, '0.8 s'], [1500, '1.5 s'], [3000, '3 s']]} onChange={(previewDelayMs) => void setPrefs({ previewDelayMs })} />
+    </Show>
+    <Choice label="Clock" value={state.prefs.clock} options={[['auto', 'Automatic'], ['12', '12-hour'], ['24', '24-hour']]} onChange={(clock) => void setPrefs({ clock })} />
+    <Toggle label="Play the full intro every time Coax starts" value={state.prefs.intro} onChange={(intro) => void setPrefs({ intro })} />
+  </div>
+)
+
+const Categories = () => {
+  const [all, { refetch }] = createResource(revision, () => call<Category[]>('categories'))
+  const change = async (id: string, key: 'hiddenGroups' | 'pinnedGroups', on: boolean) => {
+    const rest = state.prefs[key].filter((g) => g !== id)
+    await setPrefs({ [key]: on ? [...rest, id] : rest })
+    await refetch()
+  }
+  const everything = (hide: boolean) => void setPrefs({ hiddenGroups: hide ? (all() ?? []).map((c) => c.id) : [] })
+  return (
+    <div class="form">
+      <h1 class="page__title">Categories</h1>
+      <p class="quiet">Hidden categories disappear from Home, the guide and search. Pinned ones become the rows on Home, in the order you pin them.</p>
+      <div class="buttons" data-nav="row"><Button label="Show all" onPress={() => everything(false)} /><Button label="Hide all" onPress={() => everything(true)} /></div>
+      <For each={all.latest}>
+        {(c) => (
+          <div class="setrow" data-nav="row">
+            <span>{c.name}<small>{count(c.count)} {c.count === 1 ? 'channel' : 'channels'}</small></span>
+            <Button label={c.pinned ? 'Pinned' : 'Pin'} active={c.pinned} onPress={() => void change(c.id, 'pinnedGroups', !c.pinned)} />
+            <Button label={c.hidden ? 'Hidden' : 'Hide'} active={c.hidden} onPress={() => void change(c.id, 'hiddenGroups', !c.hidden)} />
+          </div>
+        )}
+      </For>
+    </div>
+  )
+}
+
+const KEYS: [string, string][] = platformKeys()
+
+function platformKeys(): [string, string][] {
+  if (__PLATFORM__ === 'desktop' || __PLATFORM__ === 'web') {
+    return [['Arrow keys, Enter', 'Move and select'], ['Esc or Backspace', 'Back'], ['Page Up, Page Down', 'Previous or next channel'], ['Space', 'Pause'], ['F or F11', 'Full screen'], ['M, + and −', 'Mute and volume'], ['G and /', 'Guide and search'], ['0 to 9', 'Go to a channel number'], ['Hold Enter or right-click', 'Details']]
+  }
+  return [['Arrows, OK', 'Move and select'], ['Hold OK', 'Details'], ['Back', 'Back, then stop the mini player'], ['Channel up and down', 'Previous or next channel'], ['Red, green', 'Guide categories and search'], ['Yellow, blue', 'Previous or next day in the guide'], ['0 to 9', 'Go to a channel number']]
+}
+
+const About = () => (
+  <div class="form about">
+    <Show when={!platform.tv} fallback={<Mark class="about__mark" />}><video class="about__film" src="./brand/wordmark-reveal.mp4" autoplay muted playsinline /></Show>
+    <p>Version {__VERSION__} for {{ desktop: 'Windows', android: 'Android TV', webos: 'LG webOS TV', web: 'the web' }[__PLATFORM__]}. Coax plays the sources you add. It comes with no channels of its own.</p>
+    <h3>Controls</h3>
+    <dl><For each={KEYS}>{([key, what]) => <><dt>{key}</dt><dd>{what}</dd></>}</For></dl>
+    <p class="quiet">Your links are encrypted on this device and masked in messages and logs.{__PLATFORM__ === 'desktop' ? ' Some formats are converted with FFmpeg, used under the LGPL.' : ''}</p>
+    <Button label="Close" onPress={() => platform.exit()} />
+  </div>
+)

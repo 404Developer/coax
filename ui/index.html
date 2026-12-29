@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Coax</title>
+    <link rel="icon" href="./brand/coax-app-icon.svg" />
+    <style>
+      html { background: #14120f }
+      body.on-android, html.native { background: transparent }
+      #splash { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center }
+      #splash svg { width: 18vmin; height: 18vmin }
+      #splash .ring { fill: none; stroke: #f4ede4; stroke-width: 14.4; stroke-dasharray: 100; stroke-dashoffset: 100; transform: rotate(-90deg); transform-origin: 50px 50px; animation: ring .6s .12s cubic-bezier(.3, 0, .2, 1) forwards }
+      #splash .core { transform-origin: 50px 50px; animation: core .32s cubic-bezier(.2, 1.4, .4, 1) both }
+      @keyframes ring { to { stroke-dashoffset: 0 } }
+      @keyframes core { from { transform: scale(0) } }
+    </style>
+  </head>
+  <body>
+    <div id="splash"><svg viewBox="0 0 100 100"><circle class="ring" cx="50" cy="50" r="42.8" pathLength="100" /><g class="core"><circle cx="50" cy="50" r="28" fill="#E07B39" /><path d="M41.5 38.6c0-2.600 2.600-4 4.800-2.700l17.100 10.200c2.800 1.700 2.800 6 0 7.700L46.300 64c-2.200 1.300-4.800-.1-4.800-2.700z" fill="#14120F" /></g></svg></div>
+    <div id="app"></div>
+    <script type="module" src="./src/main.tsx"></script>
+  </body>
+</html>

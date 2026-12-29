@@ -1,0 +1,98 @@
+// What a person does, in terms of labels and what they can see.
+import { sleep, until } from './cdp.mjs'
+
+export const KEY = 'demo-key-123456'
+export const has = (page, selector) => page.eval(`!!document.querySelector(${JSON.stringify(selector)})`)
+export const text = (page, selector) => page.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`)
+export const count = (page, selector) => page.eval(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+
+export async function press(page, label, within = 'body') {
+  await until(`a "${label}" button`, () => page.eval(`(() => {
+    const roots = [].slice.call(document.querySelectorAll(${JSON.stringify(within)}))
+    const root = roots[roots.length - 1]
+    const el = root && [].slice.call(root.querySelectorAll('button')).find((b) => !b.disabled && b.offsetParent && (b.innerText.trim() === ${JSON.stringify(label)} || b.getAttribute('aria-label') === ${JSON.stringify(label)}))
+    if (!el) return false
+    el.click()
+    return true
+  })()`))
+  await sleep(150)
+}
+
+export async function fill(page, label, value) {
+  await until(`a "${label}" field`, () => page.eval(`(() => {
+    const el = [].slice.call(document.querySelectorAll('input')).find((i) => i.getAttribute('aria-label') === ${JSON.stringify(label)})
+    if (!el) return false
+    el.value = ${JSON.stringify(value)}
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`))
+}
+
+/** The state of a page's own <video>. */
+export const video = (page, selector) => page.eval(`(() => {
+  const v = document.querySelector(${JSON.stringify(selector + ' video')})
+  if (!v) return null
+  const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality()
+  return { time: v.currentTime, width: v.videoWidth, height: v.videoHeight, muted: v.muted, frames: q ? q.totalVideoFrames : 0, sound: v.webkitAudioDecodedByteCount || 0 }
+})()`)
+
+/** Waits until decoded frames and the clock both advance, and returns the state. */
+export async function moving(page, selector, timeout = 20000) {
+  await until(`a picture in ${selector}`, async () => (await video(page, selector))?.width > 0, timeout)
+  const before = await video(page, selector)
+  return until(`${selector} to keep playing`, async () => {
+    const now = await video(page, selector)
+    return now && now.time > before.time + 0.5 && now.frames > before.frames + 8 && now
+  }, timeout)
+}
+
+export async function firstRun(page) {
+  await until('the app', () => has(page, '.intro, .welcome, .shell'), 30000)
+  await sleep(300)
+  if (await has(page, '.intro')) await page.key('Enter')
+  await until('the first screen', () => has(page, '.welcome, .shell'))
+}
+
+export async function addHarbour(page, mock, streams = '2') {
+  await fill(page, 'Name', 'Harbour TV')
+  await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u`)
+  await fill(page, 'Guide link', `${mock.url}/harbour/${KEY}/epg.xml`)
+  await press(page, streams, '[aria-label="Streams allowed at once"]')
+  await press(page, 'Add source')
+  await until('Home', () => has(page, '.home .card'), 30000)
+  await until('the guide', async () => (await text(page, '.stage__text')).includes(' – '), 15000)
+}
+
+export async function focusCard(page, name) {
+  await until(`the ${name} card`, () => page.eval(`(() => {
+    const card = [].slice.call(document.querySelectorAll('.grid .card')).find((c) => (c.getAttribute('aria-label') || '').indexOf(${JSON.stringify(name)}) === 0)
+    if (!card) {
+      // The grid only holds nearby cards: page through it.
+      const grid = document.querySelector('.grid')
+      if (grid) grid.scrollTop = grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 2 ? 0 : grid.scrollTop + grid.clientHeight * 0.8
+      return false
+    }
+    card.focus()
+    return true
+  })()`))
+}
+
+/** Opens a channel by name through the Channels screen, as a remote would. */
+export async function openChannel(page, name) {
+  if (await has(page, '.theatre')) await press(page, (await has(page, '.problem')) ? 'Keep browsing' : 'Mini player', '.theatre')
+  await press(page, 'Channels', '.header')
+  await focusCard(page, name)
+  await page.key('Enter')
+  await until('the player', () => has(page, '.theatre'))
+}
+
+export async function pointAt(page, selector, index = 0) {
+  const [x, y] = await until(selector, () => page.eval(`(() => {
+    const el = document.querySelectorAll(${JSON.stringify(selector)})[${index}]
+    if (!el) return null
+    const b = el.getBoundingClientRect()
+    return [b.left + b.width / 2, b.top + Math.min(60, b.height / 2)]
+  })()`))
+  await page.mouse('mouseMoved', x - 9, y - 9)
+  await page.mouse('mouseMoved', x, y)
+}

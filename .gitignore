@@ -1,0 +1,29 @@
+/target/
+node_modules/
+dist/
+/release/
+*.log
+.DS_Store
+
+# Fetched at build time, never committed
+/apps/desktop/ffmpeg/
+/apps/android/.gradle/
+/apps/android/**/build/
+/apps/android/local.properties
+/apps/android/app/src/main/assets/www/
+/apps/webos/build/
+
+# Private links, credentials and signing material
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+*.m3u
+*.m3u8
+*.xmltv
+epg*.xml
+!/crates/coax-core/tests/fixtures/*
+/private/
+/ui/src/generated/

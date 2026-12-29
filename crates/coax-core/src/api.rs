@@ -1,0 +1,788 @@
+//! One JSON entry point, [`Core::call`], used unchanged by the Tauri commands
+//! and the WebAssembly build, so every app answers queries the same way.
+
+use crate::adapter::{self, SourceAdapter};
+use crate::catalog::{Catalog, Channel};
+use crate::config::{Config, Prefs, Provider, Status};
+use crate::guide::{Genre, Guide, Programme};
+use crate::matcher::{self, Wanted, NONE};
+use crate::{failure, names, redact};
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+type Reply = Result<Value, String>;
+
+#[derive(Default)]
+struct Source {
+    catalog: Catalog,
+    guide: Option<Guide>,
+    links: Vec<u32>,
+}
+
+impl Source {
+    fn relink(&mut self) {
+        self.links = self.guide.as_ref().map(|g| matcher::link(&self.catalog, g)).unwrap_or_default();
+    }
+
+    fn guide_of(&self, at: usize) -> Option<(&Guide, u32)> {
+        let link = *self.links.get(at)?;
+        (link != NONE).then_some(())?;
+        self.guide.as_ref().map(|g| (g, link))
+    }
+
+    fn now(&self, at: usize, now: u32) -> Option<(&Guide, &Programme)> {
+        let (guide, link) = self.guide_of(at)?;
+        guide.now_next(link, now).0.map(|p| (guide, p))
+    }
+}
+
+#[derive(Default)]
+pub struct Core {
+    config: Config,
+    sources: FxHashMap<String, Source>,
+    dirty: bool,
+}
+
+/// A channel address: source id plus stable channel key, as `source:hexkey`.
+type Spot<'a> = (&'a str, &'a Source, usize);
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Filter {
+    /// Group id as produced by `categories`.
+    group: Option<String>,
+    /// `favourites` or `recents`.
+    list: Option<String>,
+    provider: Option<String>,
+    /// Only channels with guide data.
+    guided: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamInfo {
+    pub provider: String,
+    pub channel: String,
+    pub name: String,
+    pub urls: Vec<String>,
+    pub user_agent: Option<String>,
+    pub referer: Option<String>,
+    /// 0 means the source has no limit.
+    pub max_connections: u32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshPlan {
+    pub playlists: Vec<String>,
+    pub guides: Vec<String>,
+    pub user_agent: String,
+    pub shift_min: i32,
+}
+
+fn group_id(provider: &str, group: &str) -> String {
+    format!("{provider}|{group}")
+}
+
+fn channel_id(provider: &str, channel: &Channel) -> String {
+    format!("{provider}:{:016x}", channel.key)
+}
+
+fn programme_json(guide: &Guide, p: &Programme) -> Value {
+    let s = &guide.strings;
+    let mut out = json!({ "title": s.get(p.title), "start": p.start, "stop": p.stop });
+    let map = out.as_object_mut().unwrap();
+    for (key, at) in [("subtitle", p.subtitle), ("desc", p.desc), ("category", p.category), ("icon", p.icon), ("episode", p.episode)] {
+        if at != 0 {
+            map.insert(key.into(), s.get(at).into());
+        }
+    }
+    if p.is_new {
+        map.insert("isNew".into(), true.into());
+    }
+    if s.get(p.title).is_empty() {
+        map.insert("title".into(), "Untitled programme".into());
+    }
+    out
+}
+
+fn arg<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+    params.get(key).and_then(Value::as_str).ok_or_else(|| format!("Missing \"{key}\"."))
+}
+
+fn number(params: &Value, key: &str, default: u32) -> u32 {
+    params.get(key).and_then(Value::as_u64).map_or(default, |n| n.min(u64::from(u32::MAX)) as u32)
+}
+
+impl Core {
+    // ---- persistence -----------------------------------------------------
+
+    pub fn load_config(&mut self, json: &str) -> Result<(), String> {
+        self.config = serde_json::from_str(json).map_err(|_| "Saved settings could not be read.".to_string())?;
+        Ok(())
+    }
+
+    pub fn save_config(&self) -> String {
+        serde_json::to_string(&self.config).unwrap_or_default()
+    }
+
+    /// True once after each change that hosts should persist.
+    pub fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    pub fn provider_ids(&self) -> Vec<String> {
+        self.config.providers.iter().map(|p| p.id.clone()).collect()
+    }
+
+    pub fn install_catalog(&mut self, provider: &str, catalog: Catalog, at: u32) {
+        let source = self.sources.entry(provider.to_string()).or_default();
+        source.catalog = catalog;
+        source.relink();
+        if at > 0 {
+            let status = self.status(provider);
+            (status.playlist_at, status.playlist_error) = (at, None);
+        }
+    }
+
+    pub fn install_guide(&mut self, provider: &str, guide: Guide, at: u32) {
+        let source = self.sources.entry(provider.to_string()).or_default();
+        source.guide = Some(guide);
+        source.relink();
+        if at > 0 {
+            let status = self.status(provider);
+            (status.epg_at, status.epg_error) = (at, None);
+        }
+    }
+
+    pub fn catalog(&self, provider: &str) -> Option<&Catalog> {
+        self.sources.get(provider).map(|s| &s.catalog)
+    }
+
+    pub fn guide(&self, provider: &str) -> Option<&Guide> {
+        self.sources.get(provider)?.guide.as_ref()
+    }
+
+    pub fn wanted(&self, provider: &str) -> Wanted {
+        self.catalog(provider).map(Wanted::from_catalog).unwrap_or_default()
+    }
+
+    /// Records a refresh failure. The previous data stays in use.
+    pub fn refresh_failed(&mut self, provider: &str, guide: bool, error: &str) {
+        let error = self.redact(error);
+        let status = self.status(provider);
+        if guide {
+            status.epg_error = Some(error);
+        } else {
+            status.playlist_error = Some(error);
+        }
+    }
+
+    fn status(&mut self, provider: &str) -> &mut Status {
+        self.dirty = true;
+        self.config.status.entry(provider.to_string()).or_default()
+    }
+
+    // ---- host-side lookups (contain private links) -----------------------
+
+    fn provider(&self, id: &str) -> Result<&Provider, String> {
+        self.config.providers.iter().find(|p| p.id == id).ok_or_else(|| "That source no longer exists.".into())
+    }
+
+    fn adapter(provider: &Provider) -> Result<&'static dyn SourceAdapter, String> {
+        adapter::get(&provider.adapter).ok_or_else(|| "This version of Coax doesn't know that kind of source.".into())
+    }
+
+    pub fn refresh_plan(&self, id: &str) -> Result<RefreshPlan, String> {
+        let provider = self.provider(id)?;
+        let adapter = Self::adapter(provider)?;
+        let mut guides = provider.epg_urls.clone();
+        guides.extend(adapter.guides(&provider.settings));
+        if provider.use_playlist_epg {
+            guides.extend(self.catalog(id).map(|c| c.epg_urls.clone()).unwrap_or_default());
+        }
+        let mut seen = FxHashSet::default();
+        guides.retain(|g| !g.is_empty() && seen.insert(g.clone()));
+        Ok(RefreshPlan {
+            playlists: adapter.playlists(&provider.settings),
+            guides,
+            user_agent: provider.user_agent.clone(),
+            shift_min: provider.epg_shift_min,
+        })
+    }
+
+    pub fn stream(&self, id: &str) -> Result<StreamInfo, String> {
+        let (pid, source, at) = self.locate(id).ok_or("This channel is no longer in the playlist.")?;
+        let provider = self.provider(pid)?;
+        let channel = &source.catalog.channels[at];
+        let own_agent = (!provider.user_agent.is_empty()).then(|| provider.user_agent.clone());
+        Ok(StreamInfo {
+            provider: pid.to_string(),
+            channel: id.to_string(),
+            name: channel.title.to_string(),
+            urls: Self::adapter(provider)?.streams(&channel.url, provider.stream_format),
+            user_agent: channel.user_agent.as_deref().map(str::to_string).or(own_agent),
+            referer: channel.referer.as_deref().map(str::to_string),
+            max_connections: provider.max_connections,
+        })
+    }
+
+    pub fn redact(&self, text: &str) -> String {
+        let mut secrets = Vec::new();
+        for provider in &self.config.providers {
+            let fields = Self::adapter(provider).map(|a| a.fields()).unwrap_or(&[]);
+            for field in fields.iter().filter(|f| f.secret) {
+                if let Some(value) = provider.settings.get(field.key) {
+                    if value.contains("://") {
+                        secrets.extend(redact::secrets_in(value));
+                    } else {
+                        secrets.push(value.clone());
+                    }
+                }
+            }
+            secrets.extend(provider.epg_urls.iter().flat_map(|u| redact::secrets_in(u)));
+        }
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        redact::text(text, &secrets)
+    }
+
+    // ---- queries ---------------------------------------------------------
+
+    pub fn call(&mut self, method: &str, params: &Value, now: u32) -> Reply {
+        match method {
+            "state" => Ok(self.state()),
+            "source.save" => self.save_source(params, now),
+            "source.remove" => self.remove_source(arg(params, "id")?),
+            "source.reveal" => self.reveal_source(arg(params, "id")?),
+            "prefs.set" => self.set_prefs(params),
+            "favourite" => self.toggle_favourite(arg(params, "id")?),
+            "recent" => self.add_recent(arg(params, "id")?),
+            "categories" => Ok(self.categories()),
+            "channels" => self.channels(params, now),
+            "cards" => Ok(self.cards(params, now)),
+            "number" => Ok(self.by_number(params, now)),
+            "home" => Ok(self.home(params, now)),
+            "guide" => self.guide_window(params),
+            "schedule" => self.schedule(params, now),
+            "search" => Ok(self.search(params, now)),
+            "redact" => Ok(self.redact(arg(params, "text")?).into()),
+            "failure" => {
+                let others = params.get("othersOpen").and_then(Value::as_bool).unwrap_or(false);
+                let body = params.get("body").and_then(Value::as_str).unwrap_or("");
+                let kind = failure::classify(number(params, "status", 0) as u16, body, others);
+                Ok(json!({ "kind": kind, "message": failure::explain(kind) }))
+            }
+            _ => Err(format!("Unknown request \"{method}\".")),
+        }
+    }
+
+    fn state(&self) -> Value {
+        let providers: Vec<Value> = self
+            .config
+            .providers
+            .iter()
+            .map(|p| {
+                let source = self.sources.get(&p.id);
+                let linked = source.map_or(0, |s| s.links.iter().filter(|l| **l != NONE).count());
+                let mut out = serde_json::to_value(p).unwrap_or_default();
+                let map = out.as_object_mut().unwrap();
+                map.insert("settings".into(), Value::Object(Self::masked_settings(p)));
+                map.insert("epgUrls".into(), p.epg_urls.iter().map(|u| redact::url(u)).collect());
+                map.insert(
+                    "stats".into(),
+                    json!({
+                        "channels": source.map_or(0, |s| s.catalog.channels.len()),
+                        "groups": source.map_or(0, |s| s.catalog.groups.len()),
+                        "onDemand": source.map_or(0, |s| s.catalog.on_demand),
+                        "programmes": source.and_then(|s| s.guide.as_ref()).map_or(0, |g| g.programmes.len()),
+                        "linked": linked,
+                        "hasPlaylistEpg": source.is_some_and(|s| !s.catalog.epg_urls.is_empty()),
+                    }),
+                );
+                map.insert("status".into(), serde_json::to_value(self.config.status.get(&p.id).cloned().unwrap_or_default()).unwrap());
+                out
+            })
+            .collect();
+        let adapters: Vec<Value> = adapter::all()
+            .iter()
+            .map(|a| json!({ "id": a.id(), "label": a.label(), "about": a.about(), "fields": a.fields() }))
+            .collect();
+        json!({
+            "providers": providers,
+            "adapters": adapters,
+            "prefs": self.config.prefs,
+            "favourites": self.config.favourites,
+            "recents": self.config.recents,
+        })
+    }
+
+    fn masked_settings(provider: &Provider) -> Map<String, Value> {
+        let fields = Self::adapter(provider).map(|a| a.fields()).unwrap_or(&[]);
+        provider
+            .settings
+            .iter()
+            .map(|(key, value)| {
+                let secret = fields.iter().find(|f| f.key == key).is_none_or(|f| f.secret);
+                let shown = match (secret, value.contains("://")) {
+                    (false, _) => value.clone(),
+                    (true, true) => redact::url(value),
+                    (true, false) => redact::MASK.to_string(),
+                };
+                (key.clone(), shown.into())
+            })
+            .collect()
+    }
+
+    /// Saves a source. Secret settings and guide links the form did not touch
+    /// come back masked, and a masked value means "keep what is stored".
+    fn save_source(&mut self, params: &Value, now: u32) -> Reply {
+        let input = params.get("source").ok_or("Missing \"source\".")?;
+        let mut next: Provider = serde_json::from_value(input.clone()).map_err(|_| "Those settings are not valid.".to_string())?;
+        let old = self.config.providers.iter().find(|p| p.id == next.id && !next.id.is_empty()).cloned();
+        if let Some(old) = &old {
+            let masked = Self::masked_settings(old);
+            for (key, value) in next.settings.iter_mut() {
+                if masked.get(key).and_then(Value::as_str) == Some(value.as_str()) {
+                    *value = old.settings[key].clone();
+                }
+            }
+            for url in next.epg_urls.iter_mut().filter(|u| u.contains(redact::MASK)) {
+                let kept = old.epg_urls.iter().find(|o| redact::url(o) == *url);
+                *url = kept.cloned().unwrap_or_default();
+            }
+            // Two links on one host mask alike; pair them up by position instead.
+            if old.epg_urls.len() == next.epg_urls.len() {
+                let shown = input.get("epgUrls").and_then(Value::as_array).cloned().unwrap_or_default();
+                for (at, url) in next.epg_urls.iter_mut().enumerate() {
+                    if shown.get(at).and_then(Value::as_str) == Some(redact::url(&old.epg_urls[at]).as_str()) {
+                        *url = old.epg_urls[at].clone();
+                    }
+                }
+            }
+        }
+        for value in next.settings.values_mut() {
+            *value = value.trim().to_string();
+        }
+        if next.settings.values().any(|v| v.contains(redact::MASK)) {
+            return Err("Enter the hidden values again to change this source.".into());
+        }
+        next.epg_urls = next.epg_urls.iter().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).collect();
+        for url in &next.epg_urls {
+            adapter::check_url(url).map_err(|why| format!("Guide link: {why}."))?;
+        }
+        Self::adapter(&next)?.validate(&next.settings)?;
+        next.playlist_refresh_min = next.playlist_refresh_min.clamp(30, 30 * 24 * 60);
+        next.epg_refresh_min = next.epg_refresh_min.clamp(30, 30 * 24 * 60);
+        next.epg_shift_min = next.epg_shift_min.clamp(-24 * 60, 24 * 60);
+        next.name = next.name.trim().to_string();
+        if next.name.is_empty() {
+            next.name = format!("Source {}", self.config.providers.len() + 1);
+        }
+        let playlist_changed = old.as_ref().is_none_or(|o| o.settings != next.settings || o.adapter != next.adapter);
+        let guide_changed = playlist_changed
+            || old.as_ref().is_none_or(|o| {
+                o.epg_urls != next.epg_urls || o.epg_shift_min != next.epg_shift_min || o.use_playlist_epg != next.use_playlist_epg
+            });
+        if next.id.is_empty() {
+            let mut n = now;
+            while next.id.is_empty() || self.config.providers.iter().any(|p| p.id == next.id) {
+                next.id = format!("s{n:x}");
+                n = n.wrapping_add(1);
+            }
+        }
+        let id = next.id.clone();
+        match self.config.providers.iter_mut().find(|p| p.id == id) {
+            Some(slot) => *slot = next,
+            None => self.config.providers.push(next),
+        }
+        self.dirty = true;
+        Ok(json!({ "id": id, "playlistChanged": playlist_changed, "guideChanged": guide_changed }))
+    }
+
+    fn remove_source(&mut self, id: &str) -> Reply {
+        self.provider(id)?;
+        self.config.providers.retain(|p| p.id != id);
+        self.config.status.remove(id);
+        let (channel, group) = (format!("{id}:"), format!("{id}|"));
+        self.config.favourites.retain(|f| !f.starts_with(&channel));
+        self.config.recents.retain(|f| !f.starts_with(&channel));
+        self.config.prefs.hidden_groups.retain(|g| !g.starts_with(&group));
+        self.config.prefs.pinned_groups.retain(|g| !g.starts_with(&group));
+        self.sources.remove(id);
+        self.dirty = true;
+        Ok(Value::Null)
+    }
+
+    fn reveal_source(&self, id: &str) -> Reply {
+        let p = self.provider(id)?;
+        Ok(json!({ "settings": p.settings, "epgUrls": p.epg_urls }))
+    }
+
+    fn set_prefs(&mut self, params: &Value) -> Reply {
+        let mut merged = serde_json::to_value(&self.config.prefs).unwrap_or_default();
+        for (key, value) in params.as_object().into_iter().flatten() {
+            merged[key] = value.clone();
+        }
+        let mut prefs: Prefs = serde_json::from_value(merged).map_err(|_| "That setting is not valid.".to_string())?;
+        prefs.preview_delay_ms = prefs.preview_delay_ms.clamp(300, 5000);
+        prefs.volume = prefs.volume.clamp(0.0, 1.0);
+        self.config.prefs = prefs;
+        self.dirty = true;
+        serde_json::to_value(&self.config.prefs).map_err(|e| e.to_string())
+    }
+
+    fn toggle_favourite(&mut self, id: &str) -> Reply {
+        let before = self.config.favourites.len();
+        self.config.favourites.retain(|f| f != id);
+        let added = self.config.favourites.len() == before;
+        if added {
+            self.config.favourites.push(id.to_string());
+        }
+        self.dirty = true;
+        Ok(added.into())
+    }
+
+    fn add_recent(&mut self, id: &str) -> Reply {
+        self.config.recents.retain(|f| f != id);
+        self.config.recents.insert(0, id.to_string());
+        self.config.recents.truncate(20);
+        self.dirty = true;
+        Ok(Value::Null)
+    }
+
+    fn locate(&self, id: &str) -> Option<Spot<'_>> {
+        let (provider, key) = id.rsplit_once(':')?;
+        let (provider, source) = self.sources.get_key_value(provider)?;
+        let at = source.catalog.find(u64::from_str_radix(key, 16).ok()?)?;
+        Some((provider, source, at))
+    }
+
+    fn enabled(&self) -> impl Iterator<Item = (&str, &Source)> {
+        self.config
+            .providers
+            .iter()
+            .filter(|p| p.enabled)
+            .filter_map(|p| self.sources.get(&p.id).map(|s| (p.id.as_str(), s)))
+    }
+
+    fn hidden(&self) -> FxHashSet<&str> {
+        self.config.prefs.hidden_groups.iter().map(String::as_str).collect()
+    }
+
+    /// Which groups of a source are visible, by group index.
+    fn visible_groups(&self, provider: &str, source: &Source) -> Vec<bool> {
+        let hidden = self.hidden();
+        source.catalog.groups.iter().map(|g| !hidden.contains(group_id(provider, g).as_str())).collect()
+    }
+
+    fn select(&self, filter: &Filter) -> Vec<Spot<'_>> {
+        if let Some(list) = &filter.list {
+            let ids = if list == "recents" { &self.config.recents } else { &self.config.favourites };
+            return ids.iter().filter_map(|id| self.locate(id)).filter(|(p, _, _)| self.provider(p).is_ok_and(|p| p.enabled)).collect();
+        }
+        let mut out = Vec::new();
+        for (pid, source) in self.enabled() {
+            if filter.provider.as_deref().is_some_and(|p| p != pid) {
+                continue;
+            }
+            let allowed: Vec<bool> = match &filter.group {
+                Some(id) => source.catalog.groups.iter().map(|g| group_id(pid, g) == *id).collect(),
+                None => self.visible_groups(pid, source),
+            };
+            for (at, channel) in source.catalog.channels.iter().enumerate() {
+                if allowed[channel.group as usize] && (!filter.guided || source.guide_of(at).is_some()) {
+                    out.push((pid, source, at));
+                }
+            }
+        }
+        out
+    }
+
+    fn card(&self, (pid, source, at): Spot, now: u32) -> Value {
+        let c = &source.catalog.channels[at];
+        let id = channel_id(pid, c);
+        let mut out = json!({
+            "id": id, "provider": pid, "name": c.name, "title": c.title, "number": c.number,
+            "group": source.catalog.groups[c.group as usize],
+        });
+        let map = out.as_object_mut().unwrap();
+        if self.config.favourites.contains(&id) {
+            map.insert("favourite".into(), true.into());
+        }
+        for (key, value) in [("region", &c.region), ("quality", &c.quality)] {
+            if let Some(value) = value {
+                map.insert(key.into(), value.to_string().into());
+            }
+        }
+        let guide = source.guide_of(at);
+        let logo = if c.logo.is_empty() { guide.map_or("", |(g, l)| g.channels[l as usize].icon.as_str()) } else { &c.logo };
+        if !logo.is_empty() {
+            map.insert("logo".into(), logo.into());
+        }
+        if let Some((guide, link)) = guide {
+            map.insert("guided".into(), true.into());
+            let (current, next) = guide.now_next(link, now);
+            for (key, p) in [("now", current), ("next", next)] {
+                if let Some(p) = p {
+                    map.insert(key.into(), programme_json(guide, p));
+                }
+            }
+        }
+        out
+    }
+
+    fn categories(&self) -> Value {
+        let hidden = self.hidden();
+        let pinned: FxHashSet<&str> = self.config.prefs.pinned_groups.iter().map(String::as_str).collect();
+        let mut out = Vec::new();
+        for (pid, source) in self.enabled() {
+            let mut counts = vec![0u32; source.catalog.groups.len()];
+            for c in &source.catalog.channels {
+                counts[c.group as usize] += 1;
+            }
+            for (group, count) in source.catalog.groups.iter().zip(counts) {
+                let id = group_id(pid, group);
+                out.push(json!({
+                    "name": group, "provider": pid, "count": count,
+                    "hidden": hidden.contains(id.as_str()), "pinned": pinned.contains(id.as_str()), "id": id,
+                }));
+            }
+        }
+        out.into()
+    }
+
+    fn channels(&self, params: &Value, now: u32) -> Reply {
+        let filter: Filter = serde_json::from_value(params.clone()).unwrap_or_default();
+        let (offset, limit) = (number(params, "offset", 0) as usize, number(params, "limit", 60).min(500) as usize);
+        let spots = self.select(&filter);
+        let items: Vec<Value> = spots.iter().skip(offset).take(limit).map(|s| self.card(*s, now)).collect();
+        Ok(json!({ "total": spots.len(), "items": items }))
+    }
+
+    fn cards(&self, params: &Value, now: u32) -> Value {
+        let ids = params.get("ids").and_then(Value::as_array).cloned().unwrap_or_default();
+        ids.iter().filter_map(Value::as_str).filter_map(|id| self.locate(id)).map(|s| self.card(s, now)).collect()
+    }
+
+    /// Channel typed on a remote's number keys, preferring the current source.
+    fn by_number(&self, params: &Value, now: u32) -> Value {
+        let wanted = number(params, "number", 0);
+        let current = params.get("provider").and_then(Value::as_str).unwrap_or("");
+        let mut hits: Vec<Spot> = self
+            .enabled()
+            .flat_map(|(pid, s)| (0..s.catalog.channels.len()).map(move |at| (pid, s, at)))
+            .filter(|(_, s, at)| s.catalog.channels[*at].number == wanted)
+            .collect();
+        hits.sort_by_key(|(pid, _, _)| *pid != current);
+        hits.first().map_or(Value::Null, |spot| self.card(*spot, now))
+    }
+
+    fn guide_window(&self, params: &Value) -> Reply {
+        let filter: Filter = serde_json::from_value(params.clone()).unwrap_or_default();
+        let (offset, limit) = (number(params, "offset", 0) as usize, number(params, "limit", 20).min(200) as usize);
+        let (from, to) = (number(params, "from", 0), number(params, "to", 0));
+        if to <= from {
+            return Err("The guide needs a time range.".into());
+        }
+        let spots = self.select(&filter);
+        let rows: Vec<Value> = spots
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|spot| {
+                // `now` is irrelevant here: the row carries its own programmes.
+                let mut row = self.card(*spot, 0);
+                let list: Vec<Value> = match spot.1.guide_of(spot.2) {
+                    Some((g, link)) => g.between(link, from, to).iter().map(|p| programme_json(g, p)).collect(),
+                    None => Vec::new(),
+                };
+                let map = row.as_object_mut().unwrap();
+                map.remove("now");
+                map.remove("next");
+                map.insert("programmes".into(), list.into());
+                row
+            })
+            .collect();
+        Ok(json!({ "total": spots.len(), "rows": rows }))
+    }
+
+    fn schedule(&self, params: &Value, now: u32) -> Reply {
+        let spot = self.locate(arg(params, "id")?).ok_or("This channel is no longer in the playlist.")?;
+        let list: Vec<Value> = match spot.1.guide_of(spot.2) {
+            Some((g, link)) => g.between(link, now, u32::MAX).iter().map(|p| programme_json(g, p)).collect(),
+            None => Vec::new(),
+        };
+        Ok(json!({ "channel": self.card(spot, now), "programmes": list }))
+    }
+
+    /// Discovery rows. Alternative feeds of one channel share a guide entry, so
+    /// each row shows a guide entry once.
+    fn home(&self, params: &Value, now: u32) -> Value {
+        const ROW: usize = 24;
+        let region = params.get("region").and_then(Value::as_str).map(names::normal_region);
+        let max_groups = number(params, "groups", 14) as usize;
+        let mut rows: Vec<Value> = Vec::new();
+        let mut push = |id: String, title: &str, group: Option<String>, spots: &[Spot]| {
+            let mut seen = FxHashSet::default();
+            let unique = spots.iter().filter(|(p, s, at)| match s.guide_of(*at) {
+                Some((_, link)) => seen.insert(format!("{p}/{link}")),
+                None => seen.insert(format!("{p}/{}", s.catalog.channels[*at].title)),
+            });
+            let items: Vec<Value> = unique.take(ROW).map(|s| self.card(*s, now)).collect();
+            if !items.is_empty() {
+                rows.push(json!({ "id": id, "title": title, "group": group, "items": items }));
+            }
+        };
+        let list = |name: &str| self.select(&Filter { list: Some(name.into()), ..Default::default() });
+        push("recents".into(), "Jump back in", None, &list("recents"));
+        push("favourites".into(), "Your channels", None, &list("favourites"));
+
+        // One pass over the visible channels fills every themed row. Each keeps
+        // the viewer's own region apart, so other countries only fill gaps.
+        let mut themed: [[Vec<Spot>; 2]; 3] = Default::default();
+        let [sport, films, soon] = &mut themed;
+        let mut by_group: Vec<(String, String, Vec<Spot>)> = Vec::new();
+        for (pid, source) in self.enabled() {
+            let visible = self.visible_groups(pid, source);
+            let base = by_group.len();
+            by_group.extend(source.catalog.groups.iter().map(|g| (group_id(pid, g), g.clone(), Vec::new())));
+            for (at, channel) in source.catalog.channels.iter().enumerate() {
+                if !visible[channel.group as usize] {
+                    continue;
+                }
+                let spot = (pid, source, at);
+                let slot = &mut by_group[base + channel.group as usize].2;
+                if slot.len() < ROW * 8 {
+                    slot.push(spot);
+                }
+                let local = match (&region, &channel.region) {
+                    (Some(want), Some(has)) => *want == names::normal_region(has),
+                    _ => true,
+                };
+                let side = usize::from(!local);
+                let Some((guide, link)) = source.guide_of(at) else { continue };
+                let (current, next) = guide.now_next(link, now);
+                match current.map(|p| p.genre) {
+                    Some(Genre::Sports) if sport[side].len() < ROW * 4 => sport[side].push(spot),
+                    Some(Genre::Movie) if films[side].len() < ROW * 4 => films[side].push(spot),
+                    _ => {}
+                }
+                if soon[side].len() < ROW * 4 && next.is_some_and(|p| p.icon != 0 && p.start > now && p.start - now <= 1800) {
+                    soon[side].push(spot);
+                }
+            }
+        }
+        let [mut sport, mut films, soon] = themed.map(|[mut near, far]| {
+            if near.len() < 6 {
+                near.extend(far);
+            }
+            near
+        });
+        // Programmes with artwork first; the sort is stable, so playlist order holds.
+        let art = |spots: &mut Vec<Spot>| {
+            spots.sort_by_key(|(_, s, at)| s.now(*at, now).is_none_or(|(_, p)| p.icon == 0));
+        };
+        art(&mut sport);
+        art(&mut films);
+        push("sport".into(), "Sport on now", None, &sport);
+        push("films".into(), "Films on now", None, &films);
+
+        let pinned = &self.config.prefs.pinned_groups;
+        let mut chosen: Vec<&(String, String, Vec<Spot>)> =
+            pinned.iter().filter_map(|id| by_group.iter().find(|(g, _, _)| g == id)).collect();
+        if chosen.is_empty() {
+            chosen = by_group.iter().filter(|(_, _, spots)| spots.len() >= 3).take(max_groups).collect();
+            // Small playlists have small categories: show them all.
+            if chosen.len() < 6 {
+                chosen = by_group.iter().take(max_groups).collect();
+            }
+        }
+        for (at, (id, name, spots)) in chosen.into_iter().enumerate() {
+            // Channels with something on now lead, in playlist order.
+            let mut spots = spots.clone();
+            spots.sort_by_key(|(_, s, at)| s.now(*at, now).is_none());
+            push(format!("group:{id}"), name, Some(id.clone()), &spots);
+            if at == 1 {
+                push("soon".into(), "Starting soon", None, &soon);
+            }
+        }
+
+        let hero: Vec<Value> = {
+            let mut seen = FxHashSet::default();
+            let mut picks = Vec::new();
+            for row in &rows {
+                for item in row["items"].as_array().into_iter().flatten().take(6) {
+                    let rich = item["now"]["icon"].is_string() && item["now"]["desc"].is_string();
+                    let title = item["now"]["title"].as_str().unwrap_or("").to_string();
+                    if rich && seen.insert(title) {
+                        picks.push(item.clone());
+                        break;
+                    }
+                }
+            }
+            picks.truncate(5);
+            if picks.is_empty() {
+                picks.extend(rows.iter().filter_map(|r| r["items"].get(0)).take(1).cloned());
+            }
+            picks
+        };
+        json!({ "hero": hero, "rows": rows })
+    }
+
+    fn search(&self, params: &Value, now: u32) -> Value {
+        let query = params.get("q").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let limit = number(params, "limit", 40) as usize;
+        if terms.is_empty() {
+            return json!({ "channels": [], "programmes": [] });
+        }
+        // Lower is better; None means some term is missing.
+        let score = |text: &str| -> Option<u8> {
+            let text = text.to_lowercase();
+            let mut worst = 0;
+            for term in &terms {
+                let at = text.find(term)?;
+                let boundary = at == 0 || !text[..at].ends_with(char::is_alphanumeric);
+                worst = worst.max(if text == *term { 0 } else if at == 0 { 1 } else if boundary { 2 } else { 3 });
+            }
+            Some(worst)
+        };
+        let spots = self.select(&Filter::default());
+        let mut channels: Vec<(u8, Spot)> = spots
+            .iter()
+            .filter_map(|s| {
+                let c = &s.1.catalog.channels[s.2];
+                score(&c.title).or_else(|| score(&c.name)).map(|n| (n, *s))
+            })
+            .collect();
+        channels.sort_by_key(|(n, (_, s, at))| (*n, s.guide_of(*at).is_none()));
+
+        let mut programmes: Vec<(u8, u32, Spot, &Guide, &Programme)> = Vec::new();
+        let mut done: FxHashSet<(&str, u32)> = FxHashSet::default();
+        let mut memo: FxHashMap<(&str, u32), Option<u8>> = FxHashMap::default();
+        for spot in &spots {
+            let Some((guide, link)) = spot.1.guide_of(spot.2) else { continue };
+            if !done.insert((spot.0, link)) {
+                continue;
+            }
+            for p in guide.between(link, now, now.saturating_add(24 * 3600)) {
+                let hit = *memo.entry((spot.0, p.title)).or_insert_with(|| score(guide.strings.get(p.title)));
+                if let Some(n) = hit {
+                    programmes.push((n, p.start.max(now), *spot, guide, p));
+                }
+            }
+        }
+        programmes.sort_by_key(|(n, start, ..)| (*start > now, *n / 2, *start));
+        // One result per title and start, however many feeds carry it.
+        let mut shown = FxHashSet::default();
+        let programmes: Vec<Value> = programmes
+            .into_iter()
+            .filter(|(_, _, spot, _, p)| shown.insert((spot.0, p.title, p.start)))
+            .take(limit)
+            .map(|(_, _, spot, guide, p)| json!({ "channel": self.card(spot, now), "programme": programme_json(guide, p) }))
+            .collect();
+        let channels: Vec<Value> = channels.into_iter().take(limit).map(|(_, s)| self.card(s, now)).collect();
+        json!({ "channels": channels, "programmes": programmes })
+    }
+}

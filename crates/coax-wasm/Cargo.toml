@@ -1,0 +1,13 @@
+[package]
+name = "coax-wasm"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "coax-core behind a small C ABI for the TV apps"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+coax-core.workspace = true
+serde_json.workspace = true

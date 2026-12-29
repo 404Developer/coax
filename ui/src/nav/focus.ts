@@ -1,0 +1,98 @@
+// Directional focus. Anything with [data-f] can hold focus; the topmost
+// [data-scope] traps it. [data-nav="row"] keeps left/right inside one row.
+
+export type Direction = 'up' | 'down' | 'left' | 'right'
+export interface Box { left: number; top: number; right: number; bottom: number }
+
+/** Distance along the direction, plus a penalty for being out of line; null when behind. */
+export function score(from: Box, to: Box, direction: Direction): number | null {
+  const horizontal = direction === 'left' || direction === 'right'
+  const [a, b] = horizontal
+    ? [{ lo: from.left, hi: from.right }, { lo: to.left, hi: to.right }]
+    : [{ lo: from.top, hi: from.bottom }, { lo: to.top, hi: to.bottom }]
+  const [c, d] = horizontal
+    ? [{ lo: from.top, hi: from.bottom }, { lo: to.top, hi: to.bottom }]
+    : [{ lo: from.left, hi: from.right }, { lo: to.left, hi: to.right }]
+  const forward = direction === 'right' || direction === 'down'
+  const middle = (r: { lo: number; hi: number }) => (r.lo + r.hi) / 2
+  if (forward ? middle(b) <= middle(a) || b.hi <= a.hi : middle(b) >= middle(a) || b.lo >= a.lo) return null
+  const gap = Math.max(0, forward ? b.lo - a.hi : a.lo - b.hi)
+  const apart = Math.max(0, d.lo - c.hi, c.lo - d.hi)
+  // Side by side but overlapping along the axis: not really in that direction.
+  if (gap === 0 && apart > 0) return null
+  return gap + apart * 2.5 + Math.abs(middle(c) - middle(d)) * 0.1
+}
+
+function scope(): HTMLElement {
+  const scopes = document.querySelectorAll<HTMLElement>('[data-scope]')
+  return scopes[scopes.length - 1] ?? document.body
+}
+
+function reachable(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-f]')).filter((el) => el.offsetParent !== null && !el.hasAttribute('disabled'))
+}
+
+export function focused(): HTMLElement | null {
+  const el = document.activeElement as HTMLElement | null
+  return el && el.matches('[data-f]') && scope().contains(el) ? el : null
+}
+
+export function focus(el: HTMLElement | null | undefined) {
+  if (!el) return false
+  el.focus({ preventScroll: true })
+  reveal(el)
+  return true
+}
+
+export function focusFirst(root: ParentNode = scope()) {
+  const first = root.querySelector<HTMLElement>('[data-f][data-default]') ?? root.querySelector<HTMLElement>('[data-f]:not([disabled])')
+  return focus(first)
+}
+
+export function move(direction: Direction): boolean {
+  const from = focused()
+  const root = scope()
+  if (!from) return focusFirst(root)
+  const box = from.getBoundingClientRect()
+  const row = from.closest<HTMLElement>('[data-nav="row"]')
+  const sideways = direction === 'left' || direction === 'right'
+  const pool = reachable(sideways && row ? row : root).filter((el) => el !== from && (sideways || !row || !row.contains(el)))
+  let best: HTMLElement | null = null
+  let bestScore = Infinity
+  for (const el of pool) {
+    const s = score(box, el.getBoundingClientRect(), direction)
+    if (s !== null && s < bestScore) [best, bestScore] = [el, s]
+  }
+  if (!best && sideways && row && !row.hasAttribute('data-closed')) {
+    // Leaving a row sideways is allowed when something sits beside the whole row.
+    const edge = row.getBoundingClientRect()
+    for (const el of reachable(root).filter((el) => !row.contains(el))) {
+      const s = score(edge, el.getBoundingClientRect(), direction)
+      if (s !== null && s < bestScore) [best, bestScore] = [el, s]
+    }
+  }
+  return best ? focus(best) : false
+}
+
+/** Scrolls the focused element's own containers, never the page. */
+export function reveal(el: HTMLElement) {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    const x = node.dataset.scroll === 'x'
+    const y = node.dataset.scroll === 'y'
+    if (!x && !y) continue
+    const [outer, inner] = [node.getBoundingClientRect(), (el.closest<HTMLElement>('[data-snap]') ?? el).getBoundingClientRect()]
+    if (x) {
+      const own = el.getBoundingClientRect()
+      const margin = Math.min(outer.width * 0.22, own.width)
+      if (own.left < outer.left + margin || own.right > outer.right - margin) {
+        node.scrollTo({ left: node.scrollLeft + own.left - outer.left - margin, behavior: 'smooth' })
+      }
+    } else if (node.dataset.align === 'start') {
+      node.scrollTo({ top: node.scrollTop + inner.top - outer.top - 8, behavior: 'smooth' })
+    } else {
+      const margin = Math.min(outer.height * 0.2, inner.height)
+      if (inner.top < outer.top + margin) node.scrollTo({ top: node.scrollTop + inner.top - outer.top - margin, behavior: 'smooth' })
+      else if (inner.bottom > outer.bottom - margin) node.scrollTo({ top: node.scrollTop + inner.bottom - outer.bottom + margin, behavior: 'smooth' })
+    }
+  }
+}

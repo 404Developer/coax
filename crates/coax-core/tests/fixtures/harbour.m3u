@@ -1,0 +1,13 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="meridian.one.uk" tvg-chno="101" group-title="Entertainment",UK: Meridian One HD
+https://edge.example/user/pass/101
+#EXTINF:-1 tvg-id="HARBOUR.news.uk" tvg-chno="102" group-title="News",UK: Harbour News
+https://edge.example/user/pass/102
+#EXTINF:-1 tvg-id="" tvg-chno="104" group-title="Sport",UK: Northline Sport FHD
+https://edge.example/user/pass/104
+#EXTINF:-1 tvg-id="" tvg-chno="105" group-title="Kids",UK: Little Acorns
+https://edge.example/user/pass/105
+#EXTINF:-1 tvg-id="" group-title="Sport",Event 1: Rovers v United
+https://edge.example/user/pass/900
+#EXTINF:-1 tvg-type="movie" group-title="Films",A Film
+https://edge.example/movie/user/pass/1.mkv

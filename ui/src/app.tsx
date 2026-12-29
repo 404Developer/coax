@@ -1,0 +1,145 @@
+import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { Loop } from './components/brand'
+import { Header } from './components/header'
+import { Sheet } from './components/sheet'
+import { focus, focused, focusFirst, move } from './nav/focus'
+import { actionOf, dispatch, onAction } from './nav/keys'
+import {
+  details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
+} from './store'
+import { Channels, Saved } from './views/channels'
+import { Guide } from './views/guide'
+import { Home } from './views/home'
+import { Dock, Theatre } from './views/player'
+import { Search } from './views/search'
+import { Settings } from './views/settings'
+import { Intro, Welcome } from './views/welcome'
+
+const editing = () => document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'range'
+
+export const App = () => {
+  const [intro, setIntro] = createSignal(state.prefs.intro || !state.providers.length)
+  const [setup, setSetup] = createSignal(!state.providers.length)
+  const [leaving, setLeaving] = createSignal(false)
+
+  const onKey = (event: KeyboardEvent) => {
+    const typing = editing()
+    const action = actionOf(event, typing)
+    if (!action) return
+    if (modality() !== 'keys' && !typing) setModality('keys')
+    if (typing && action === 'ok') return
+    if (typing) (document.activeElement as HTMLElement).blur()
+    if (dispatch(action, event.repeat)) event.preventDefault()
+  }
+  // Leaving a channel for a menu or button ends its preview.
+  const onFocus = (event: FocusEvent) => {
+    const el = event.target as HTMLElement
+    if (modality() === 'keys' && !el.matches('.card:not(.card--all), .guide__grid')) dropPreview()
+  }
+  let last = [0, 0]
+  const onPointer = (event: PointerEvent) => {
+    // Layout changes under a resting mouse also fire move events.
+    if (Math.abs(event.screenX - last[0]) + Math.abs(event.screenY - last[1]) < 4) return
+    last = [event.screenX, event.screenY]
+    if (modality() !== 'pointer') { setModality('pointer'); dropPreview() }
+  }
+  onMount(() => {
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('focusin', onFocus)
+    window.addEventListener('pointermove', onPointer, true)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) dropPreview() })
+    if (!setup()) void refreshStale()
+  })
+  onCleanup(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
+  createEffect(() => { document.body.dataset.modality = modality() })
+  createEffect(() => { document.body.classList.toggle('in-theatre', theatre()) })
+  // A preview turned away while the main channel was starting gets another go.
+  createEffect(on(() => main.phase, (phase) => { if (phase === 'playing' && !theatre()) retryPreview() }, { defer: true }))
+  createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(() => { if (!focused()) focusFirst() }) }, { defer: true }))
+  createEffect(on(view, () => setTimeout(() => { if (!focused() && !editing()) focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`)) }, 400), { defer: true }))
+
+  onCleanup(onAction((action) => {
+    if (setup()) {
+      return ['up', 'down', 'left', 'right'].includes(action) ? move(action as 'up') : action === 'back' ? (platform.exit(), true) : press(action)
+    }
+    if (leaving() && action === 'back') { setLeaving(false); return true }
+    switch (action) {
+      case 'up': case 'down': case 'left': case 'right': return move(action) || true
+      case 'ok': return press(action)
+      case 'guide': go('guide'); return true
+      case 'search': go('search'); return true
+      case 'mute': toggleMute(); return true
+      case 'fullscreen': void platform.fullscreen?.toggle(); return true
+      case 'playpause': case 'play': if (playing()) setTheatre(true); return !!playing()
+      case 'stop': if (playing()) stopWatching(); return true
+      case 'back': {
+        if (document.activeElement?.closest('.header')) {
+          if (playing()) stopWatching()
+          else if (view() !== 'home') go('home')
+          else if (platform.tv) setLeaving(true)
+          return true
+        }
+        if (playing() && view() === 'home') { stopWatching(); return true }
+        return focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`))
+      }
+      default: return false
+    }
+  }, 0))
+  /** Cards handle Enter themselves to tell a press from a hold. */
+  const press = (_: string) => {
+    const el = focused()
+    if (!el) return focusFirst()
+    if (el.classList.contains('card') && !el.classList.contains('card--all')) return false
+    el.click()
+    return true
+  }
+  // Native remotes report Back outside the page's own key events.
+  ;(window as unknown as { coaxAction?: (action: string) => boolean }).coaxAction = (action) => {
+    if (editing()) (document.activeElement as HTMLElement).blur()
+    setModality('keys')
+    return dispatch(action as never)
+  }
+
+  return (
+    <>
+      <div id="backdrop" />
+      <Show when={!intro()} fallback={<Intro onDone={() => setIntro(false)} />}>
+        <Show when={!setup()} fallback={<Welcome onDone={() => setSetup(false)} />}>
+          <div class="shell" aria-hidden={theatre()}>
+            <Header />
+            <main class={`view view--${view()}`}>
+              <Switch>
+                <Match when={view() === 'home'}><Home /></Match>
+                <Match when={view() === 'guide'}><Guide /></Match>
+                <Match when={view() === 'channels'}><Channels /></Match>
+                <Match when={view() === 'saved'}><Saved /></Match>
+                <Match when={view() === 'search'}><Search /></Match>
+                <Match when={view() === 'settings'}><Settings /></Match>
+              </Switch>
+            </main>
+          </div>
+          <Show when={playing()}><Show when={theatre()} fallback={<Dock />}><Theatre /></Show></Show>
+          <Show when={details()} keyed>{(d) => <Sheet details={d} />}</Show>
+        </Show>
+      </Show>
+      <Show when={leaving()}>
+        <div class="veil">
+          <div class="ask" data-scope ref={(el) => queueMicrotask(() => focusFirst(el))}>
+            <h2>Close Coax?</h2>
+            <div class="buttons" data-nav="row">
+              <button type="button" class="btn btn--primary" data-f data-default onClick={() => platform.exit()}><span>Close</span></button>
+              <button type="button" class="btn btn--plain" data-f onClick={() => { setLeaving(false); focusFirst() }}><span>Stay</span></button>
+            </div>
+          </div>
+        </div>
+      </Show>
+      <Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>
+    </>
+  )
+}
+
+export const Starting = (props: { error?: string }) => (
+  <div class="centre centre--full">
+    <Show when={!props.error} fallback={<div class="ask"><h2>Coax couldn’t start</h2><p>{props.error}</p></div>}><Loop /></Show>
+  </div>
+)

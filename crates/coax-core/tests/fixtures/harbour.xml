@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+<channel id="meridian.one.uk"><display-name>Meridian One</display-name></channel>
+<channel id="harbour.news.uk"><display-name>Harbour News</display-name></channel>
+<channel id="nl.sport.uk"><display-name>Northline Sport</display-name></channel>
+<channel id="acorns.us"><display-name>Little Acorns</display-name></channel>
+<programme start="20261228200000 +0000" stop="20261228210000 +0000" channel="meridian.one.uk"><title>Wild Highlands</title><desc>An immersive journey across the untamed ridges and lochs of the Scottish Highlands.</desc><category>Nature</category><icon src="https://img.example/highlands.jpg"/><episode-num system="onscreen">S01E03</episode-num></programme>
+<programme start="20261228210000 +0000" stop="20261228230000 +0000" channel="meridian.one.uk"><title>The Night Sky</title></programme>
+<programme start="20261228200000 +0000" stop="20261228203000 +0000" channel="harbour.news.uk"><title>Evening Report</title><category>News</category></programme>
+<programme start="20261228213000 +0100" stop="20261228220000 +0100" channel="harbour.news.uk"><title>Coastal Focus</title><category>News</category></programme>
+<programme start="20261228210000 +0000" stop="20261228214000 +0000" channel="harbour.news.uk"><title>Global Update</title><category>News</category></programme>
+<programme start="20261228194500 +0000" stop="20261228220000 +0000" channel="nl.sport.uk"><title>Saturday Night Football</title><category>Sports</category></programme>
+<programme start="20261228200000 +0000" stop="20261228210000 +0000" channel="acorns.us"><title>Meadow Tales</title><category>Kids</category></programme>
+</tv>

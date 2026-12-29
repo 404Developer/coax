@@ -1,0 +1,89 @@
+import type { Engine } from '../engine/types'
+import type { Backend } from '../playback/manager'
+import type { Classify } from '../playback/mse'
+import type { Net } from '../engine/wasm'
+
+export interface Platform {
+  name: typeof __PLATFORM__
+  engine: Engine
+  backend(classify: Classify): Backend
+  /** Remote-first devices start in key mode and hide pointer-only affordances. */
+  tv: boolean
+  exit(): void
+  fullscreen?: { toggle(): Promise<void>; leave(): Promise<boolean> }
+}
+
+const direct: Net = { get: (url, headers) => fetch(url, { headers: strip(headers) }) }
+
+/** Browsers refuse to set some headers; requests still work without them. */
+function strip(headers: Record<string, string>) {
+  return Object.fromEntries(Object.entries(headers).filter(([key]) => !['user-agent', 'referer'].includes(key.toLowerCase())))
+}
+
+async function desktop(): Promise<Platform> {
+  const [{ TauriEngine }, { MseBackend }, { getCurrentWindow }] = await Promise.all([
+    import('../engine/tauri'), import('../playback/mse'), import('@tauri-apps/api/window'),
+  ])
+  const win = getCurrentWindow()
+  return {
+    name: 'desktop',
+    tv: false,
+    engine: new TauriEngine(),
+    backend: (classify) => new MseBackend(4, true, classify),
+    exit: () => void win.close(),
+    fullscreen: {
+      toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
+      leave: async () => {
+        const was = await win.isFullscreen()
+        if (was) await win.setFullscreen(false)
+        return was
+      },
+    },
+  }
+}
+
+async function android(): Promise<Platform> {
+  const [{ AndroidBackend }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('../engine/wasm')])
+  const native = window.CoaxNative!
+  // The shell answers this same-origin path, following redirects and sending
+  // the headers a page may not set.
+  const net: Net = {
+    get: (url, headers) => fetch(`/__net__?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`),
+  }
+  return {
+    name: 'android',
+    tv: true,
+    engine: new WasmEngine(net, ['native']),
+    backend: (classify) => new AndroidBackend(native, classify),
+    exit: () => native.exit(),
+  }
+}
+
+async function webos(): Promise<Platform> {
+  const [{ WebosBackend }, { webosNet, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
+  return {
+    name: 'webos',
+    tv: true,
+    engine: new WasmEngine(webosNet(direct), ['native', 'mse']),
+    backend: (classify) => new WebosBackend(classify),
+    exit: exitApp,
+  }
+}
+
+async function web(): Promise<Platform> {
+  const [{ MseBackend }, { WasmEngine }] = await Promise.all([import('../playback/mse'), import('../engine/wasm')])
+  return {
+    name: 'web',
+    tv: new URLSearchParams(location.search).has('tv'),
+    engine: new WasmEngine(direct, ['mse']),
+    backend: (classify) => new MseBackend(4, false, classify),
+    exit: () => {},
+  }
+}
+
+export function loadPlatform(): Promise<Platform> {
+  if (__PLATFORM__ === 'desktop') return desktop()
+  if (__PLATFORM__ === 'android') return android()
+  if (__PLATFORM__ === 'webos') return webos()
+  return web()
+}

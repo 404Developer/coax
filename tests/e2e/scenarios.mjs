@@ -1,0 +1,285 @@
+// Each scenario gets a fresh app and a fresh provider.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { sleep, until } from './cdp.mjs'
+import { addHarbour, count, fill, firstRun, focusCard, has, KEY, moving, openChannel, pointAt, press, text, video } from './steps.mjs'
+
+const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
+
+export const scenarios = {
+  async 'first run, home and guide'({ page, mock, shot, note }) {
+    await firstRun(page)
+    await shot('welcome')
+    await addHarbour(page, mock)
+    await page.key('ArrowUp')
+    await page.key('ArrowDown')
+    assert.match(await focusedName(page), /\w/, 'arrow keys focus a card')
+    await shot('home')
+    await page.key('g')
+    await until('guide rows', async () => (await count(page, '.guide__row')) >= 6)
+    const now = await text(page, '.guide__details h1')
+    await page.key('ArrowRight')
+    const next = await text(page, '.guide__details h1')
+    assert.notEqual(now, next, 'right moves to the next programme')
+    await page.key('ArrowDown')
+    assert.match(await text(page, '.guide__details .meta'), /Harbour News/)
+    // Times on screen are the viewer's own: compare with the clock here.
+    const start = await page.eval(`document.querySelector('.guide__ruler span').innerText`)
+    const local = new Date(Math.floor(Date.now() / 1800000) * 1800000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    assert.equal(start.replace(/\s/g, ' ').replace(/^0/, ''), local.replace(/\s/g, ' '), 'guide starts at the current local half hour')
+    await shot('guide')
+    await page.key('Enter')
+    await until('programme details', () => has(page, '.sheet'))
+    await shot('details')
+    await page.key('Escape')
+    await until('details to close', async () => !(await has(page, '.sheet')))
+    for (let i = 0; i < 3; i++) await page.key('ArrowLeft')
+    await page.key('Escape')
+    // Pressing OK on what's on now plays it.
+    if (await has(page, '.drawer')) await page.key('Escape')
+    await page.key('Enter')
+    await until('the player', () => has(page, '.theatre'))
+    note(`guide to picture: ${JSON.stringify(await moving(page, '.theatre'))}`)
+    assert.match(await text(page, '.osd__channel'), /Harbour News/)
+    await shot('player')
+  },
+
+  async 'previews follow the remote and respect the limit'({ page, mock, note }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await page.key('ArrowUp')
+    await until('quiet', async () => (await mock.stats()).open === 0)
+    await page.key('ArrowDown')
+    const started = Date.now()
+    await until('a preview', async () => (await mock.stats()).open === 1)
+    assert.ok(Date.now() - started > 500, 'the preview waits before it connects')
+    const shown = await moving(page, '.stage__video')
+    assert.equal(shown.muted, true, 'previews are silent')
+    note(`preview: ${JSON.stringify(shown)}, ${Date.now() - started} ms after focus`)
+    // Moving on closes the old preview; passing quickly opens nothing.
+    const before = (await mock.stats()).total
+    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowDown']) await page.key(key)
+    await until('the old preview to close', async () => (await mock.stats()).open === 0, 3000)
+    await until('one new preview', async () => (await mock.stats()).open === 1)
+    assert.equal((await mock.stats()).total, before + 1, 'channels passed on the way were never opened')
+    await moving(page, '.stage__video')
+    // OK turns the preview into the main player on the same connection.
+    await page.key('Enter')
+    const main = await moving(page, '.theatre')
+    assert.equal(main.muted, false)
+    assert.equal((await mock.stats()).total, before + 1, 'the preview was promoted without reconnecting')
+    // Main plus one preview is the whole allowance.
+    await press(page, 'Mini player', '.theatre')
+    await moving(page, '.dock')
+    await page.key('ArrowDown'); await page.key('ArrowRight')
+    await until('main and preview together', async () => (await mock.stats()).open === 2)
+    for (const key of ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowDown']) { await page.key(key); await sleep(400) }
+    await sleep(1500)
+    const end = await mock.stats()
+    assert.equal(end.peak, 2, 'never more than two connections')
+    assert.equal(end.rejected, 0, 'the source never had to refuse')
+    await moving(page, '.dock')
+    // Back stops the mini player, and leaving the cards ends the preview.
+    await page.key('Escape'); await page.key('Escape')
+    await until('everything to close', async () => (await mock.stats()).open === 0, 5000)
+  },
+
+  async 'mouse hover previews and switching them off'({ page, mock, shot, note }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await pointAt(page, '.row .card', 0)
+    const hover = await moving(page, '.card.is-over')
+    note(`hover: ${JSON.stringify(hover)}`)
+    await shot('hover')
+    await page.mouse('mouseMoved', 960, 300)
+    await until('the preview to stop when the mouse leaves', async () => (await mock.stats()).open === 0, 3000)
+    await press(page, 'Settings', '.header')
+    await press(page, 'Viewing', '.side')
+    await page.eval(`document.querySelector('.settings [role=switch]').click()`)
+    await sleep(300)
+    await press(page, 'Home', '.header')
+    const { total } = await mock.stats()
+    await pointAt(page, '.row .card', 0)
+    await sleep(2500)
+    assert.equal((await mock.stats()).total, total, 'previews off means no connections')
+  },
+
+  async 'formats'({ page, mock, note, kind }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    const outcome = {}
+    for (const name of ['Dolby Digital audio', 'HEVC video', 'MPEG-2 video', 'HLS']) {
+      await openChannel(page, `Check: ${name}`)
+      try {
+        await until('a result', async () => (await has(page, '.problem')) || /Sound only/.test(await text(page, '.theatre__wait')) || (await video(page, '.theatre'))?.width > 0, 30000)
+        if (await has(page, '.problem')) outcome[name] = `refused: ${await text(page, '.problem p')}`
+        else if (/Sound only/.test(await text(page, '.theatre__wait'))) outcome[name] = `refused: ${await text(page, '.theatre__wait')}`
+        else {
+          const v = await moving(page, '.theatre', 25000)
+          outcome[name] = `plays ${v.width}x${v.height}${v.sound ? ' with sound' : ', no sound decoded'} [${(await text(page, '.osd__tags')).replace(/\s+/g, ' ')}]`
+        }
+      } catch (error) {
+        outcome[name] = `FAILED ${error.message}`
+      }
+      note(`${name}: ${outcome[name]}`)
+    }
+    // Only Windows converts; elsewhere an unsupported format must say so.
+    for (const result of Object.values(outcome)) assert.match(result, /^plays|^refused: .*(format|picture)/)
+    if (kind === 'windows') for (const [name, result] of Object.entries(outcome)) assert.match(result, /^plays .*with sound/, name)
+    else assert.match(outcome.HLS, /^plays/)
+    assert.equal((await mock.stats()).rejected, 0)
+  },
+
+  async 'conversion on a PC without HEVC or Dolby'({ page, mock, note, kind }) {
+    if (kind !== 'windows') return note('only the Windows app converts')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await page.eval(`(() => { const real = MediaSource.isTypeSupported; MediaSource.isTypeSupported = (t) => !/hvc1|hev1|ac-3|ec-3/.test(t) && real.call(MediaSource, t) })()`)
+    for (const [name, label] of [['Dolby Digital audio', /Sound converted/], ['HEVC video', /Converted for this PC/]]) {
+      await openChannel(page, `Check: ${name}`)
+      const v = await moving(page, '.theatre', 25000)
+      assert.match(await text(page, '.osd__tags'), label)
+      assert.ok(v.sound > 0)
+      note(`${name}: ${v.width}x${v.height}, ${(await text(page, '.osd__tags')).replace(/\s+/g, ' ')}`)
+      assert.equal((await mock.stats()).open, 1)
+    }
+    await page.key('MediaStop')
+    await until('the source to be released', async () => (await mock.stats()).open === 0, 5000)
+  },
+
+  async 'stream errors'({ page, mock, shot }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await openChannel(page, 'Check: missing channel')
+    await until('a clear message', () => has(page, '.problem'), 20000)
+    assert.match(await text(page, '.problem p'), /isn't available|format/)
+    assert.doesNotMatch(await text(page, 'body'), new RegExp(KEY))
+    await shot('missing')
+    // A stream that dies is reconnected without the viewer doing anything.
+    await openChannel(page, 'Check: drops after 6 seconds')
+    await moving(page, '.theatre')
+    const { total } = await mock.stats()
+    await until('a reconnection', async () => (await mock.stats()).total > total, 20000)
+    await moving(page, '.theatre')
+    assert.equal((await mock.stats()).peak, 1, 'the dead connection was given back first')
+  },
+
+  async 'other devices on the account'({ page, mock, shot }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await mock.control('control?provider=harbour&elsewhere=1')
+    await openChannel(page, 'Meridian One')
+    await moving(page, '.theatre')
+    await press(page, 'Mini player', '.theatre')
+    await press(page, 'Home', '.header')
+    await page.key('ArrowDown'); await page.key('ArrowDown')
+    await until('a note about the other device', async () => /in use on another device/.test(await text(page, '.toast')), 12000)
+    const { rejected } = await mock.stats()
+    assert.equal(rejected, 1)
+    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp']) { await page.key(key); await sleep(1300) }
+    assert.equal((await mock.stats()).rejected, 1, 'previews pause instead of asking again')
+    await moving(page, '.dock')
+    await page.key('MediaStop')
+    await until('main to stop', async () => (await mock.stats()).open === 0)
+    await mock.control('control?provider=harbour&elsewhere=2')
+    await openChannel(page, 'Harbour News')
+    await until('the limit message', async () => /[Cc]onnections? (is|may be) in use/.test(await text(page, '.problem')), 20000)
+    await shot('limit')
+    await mock.control('control?provider=harbour&elsewhere=0')
+    await press(page, 'Try again', '.problem')
+    await moving(page, '.theatre')
+  },
+
+  async 'a second provider, restart and removal'({ page, mock, shot, restart, files, note }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await press(page, 'Settings', '.header')
+    await press(page, 'Add source', '.settings')
+    await press(page, 'Xtream login')
+    await fill(page, 'Name', 'Lane')
+    await fill(page, 'Server address', mock.url)
+    await fill(page, 'Username', 'lane')
+    await fill(page, 'Password', 'lane-pass-789')
+    await press(page, 'Add source', 'form')
+    await until('both sources', async () => /Lane[\s\S]*3 channels in 3 categories[\s\S]*Guide covers 3/.test(await text(page, '.settings')), 20000)
+    await shot('two-sources')
+    // Limits are per source: Lane allows one, so nothing is left for a preview.
+    await openChannel(page, 'Lantern Films')
+    await moving(page, '.theatre')
+    await press(page, 'Mini player', '.theatre')
+    await focusCard(page, 'Old Pier')
+    await sleep(2500)
+    assert.deepEqual([(await mock.stats('lane')).peak, (await mock.stats('lane')).rejected], [1, 0])
+    // Harbour still has room for its own preview.
+    await focusCard(page, 'Meridian')
+    await until('a preview from the other source', async () => (await mock.stats('harbour')).open === 1)
+
+    page = await restart()
+    await firstRun(page)
+    await until('Home after a restart', () => has(page, '.home .card'), 20000)
+    assert.equal(await has(page, '.welcome'), false)
+    for (const file of files()) {
+      const raw = readFileSync(file).toString('latin1')
+      for (const secret of [KEY, 'lane-pass-789', 'harbour/demo']) assert.ok(!raw.includes(secret), `${secret} found in ${file}`)
+    }
+    note(`files checked for private links: ${files().length}`)
+    await press(page, 'Settings', '.header')
+    assert.doesNotMatch(await page.eval('document.body.innerHTML'), new RegExp(`${KEY}|lane-pass`), 'links stay masked on screen')
+    await press(page, 'Edit', '.settings')
+    assert.match(await page.eval(`document.querySelector('[aria-label="Playlist link"]').value`), /•/)
+    await press(page, 'Save changes', 'form')
+    await until('the source list', () => has(page, '.source'))
+    await press(page, 'Remove', '.source')
+    await press(page, 'Remove for good', '.source')
+    await until('one source left', async () => (await count(page, '.source')) === 1)
+    await press(page, 'Refresh now', '.source')
+    await until('the kept source to still work after an edit', async () => /15 channels/.test(await text(page, '.source')) && !(await has(page, '.bar')), 15000)
+    assert.equal(await has(page, '.form__error'), false)
+  },
+
+  async 'search, saving and channel keys'({ page, mock, shot }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await page.key('/')
+    await until('the search box', () => page.eval(`document.activeElement.tagName === 'INPUT'`))
+    await page.type('football')
+    await until('results', async () => /Saturday Night Football/.test(await text(page, '.search__results')))
+    await shot('search')
+    await openChannel(page, 'Northline Sport')
+    await moving(page, '.theatre')
+    await press(page, 'Save channel', '.theatre')
+    await page.key('PageDown')
+    await until('the next channel', async () => /Little Acorns/.test(await text(page, '.osd__channel')))
+    await moving(page, '.theatre')
+    for (const digit of '101') await page.key(digit)
+    await until('channel 101', async () => /Meridian One/.test(await text(page, '.osd__channel')), 8000)
+    await moving(page, '.theatre')
+    assert.equal((await mock.stats()).peak, 1, 'changing channel closes the old one first')
+    await press(page, 'Mini player', '.theatre')
+    await press(page, 'Saved', '.header')
+    await until('the saved channel', async () => /Northline Sport/.test(await text(page, '.grid')))
+    await shot('saved')
+  },
+
+  async 'a very large playlist'({ page, mock, note }) {
+    await firstRun(page)
+    await fill(page, 'Name', 'Bulk')
+    await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u?extra=100000`)
+    await fill(page, 'Guide link', `${mock.url}/harbour/${KEY}/epg.xml`)
+    const started = Date.now()
+    await press(page, 'Add source')
+    await until('Home', () => has(page, '.home .card'), 60000)
+    note(`100,015 channels loaded in ${Date.now() - started} ms`)
+    await press(page, 'Channels', '.header')
+    await until('the count', async () => /100,015/.test(await text(page, '.side')))
+    await page.eval(`(() => { const g = document.querySelector('.grid'); g.scrollTop = g.scrollHeight / 2 })()`)
+    await until('cards halfway down', async () => /Bulk channel \d{5}/.test(await text(page, '.grid')))
+    assert.ok((await count(page, '.grid .card')) < 80, 'only nearby cards exist')
+    await page.key('/')
+    await sleep(300)
+    await page.type('bulk channel 99')
+    const typed = Date.now()
+    await until('results', async () => /Bulk channel 99/.test(await text(page, '.search__results')))
+    note(`search answered in ${Date.now() - typed} ms`)
+  },
+}

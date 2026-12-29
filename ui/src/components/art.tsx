@@ -1,0 +1,46 @@
+import { createEffect, createSignal, Show } from 'solid-js'
+import type { Channel, Programme } from '../engine/types'
+
+/** Hosts that failed once are not asked again this session. */
+const broken = new Set<string>()
+
+function Picture(props: { src?: string; class: string; onReady?: (el: HTMLImageElement) => void; fallback: () => any }) {
+  const [failed, setFailed] = createSignal(false)
+  createEffect(() => setFailed(!props.src || broken.has(props.src)))
+  return (
+    <Show when={props.src && !failed()} fallback={props.fallback()}>
+      <img
+        class={props.class} src={props.src} alt="" loading="lazy" decoding="async" draggable={false} referrerpolicy="no-referrer"
+        onLoad={(e) => (e.currentTarget.naturalWidth < 8 ? setFailed(true) : e.currentTarget.classList.add('is-ready'))}
+        onError={() => { broken.add(props.src!); setFailed(true) }}
+      />
+    </Show>
+  )
+}
+
+const initials = (name: string) => name.replace(/[^\p{L}\p{N} ]/gu, '').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '•'
+
+/** A cropped cable end, turned per channel, stands in for missing artwork. */
+function hash(text: string) {
+  let h = 0
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0
+  return Math.abs(h)
+}
+
+export const Logo = (props: { channel: Channel; class?: string }) => (
+  <div class={`logo ${props.class ?? ''}`}>
+    <Picture src={props.channel.logo} class="logo__img" fallback={() => <span class="logo__text">{initials(props.channel.title)}</span>} />
+  </div>
+)
+
+export const Art = (props: { channel: Channel; programme?: Programme; class?: string }) => {
+  const seed = () => hash(props.channel.title)
+  return (
+    <div class={`art ${props.class ?? ''}`} style={{ '--x': `${15 + (seed() % 70)}%`, '--y': `${(seed() >> 3) % 100}%` }}>
+      <Picture
+        src={props.programme?.icon} class="art__img"
+        fallback={() => <><div class="art__rings" /><Logo channel={props.channel} class="logo--art" /></>}
+      />
+    </div>
+  )
+}

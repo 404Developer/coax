@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="cinema" group-title="Films",Cinema Lane
+http://x.example:8080/viewer/hunter2hunter2/103
+#EXTINF:-1 tvg-id="retro" group-title="Classic",Retro Reel
+http://x.example:8080/viewer/hunter2hunter2/106

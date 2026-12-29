@@ -1,0 +1,131 @@
+// Media Source playback: raw transport streams through mpegts.js, HLS through
+// hls.js. The Windows app always uses it; webOS falls back to it.
+
+import { StreamFailure, type OpenedStream } from '../engine/types'
+import { ElementMedia } from './element'
+import type { Backend, Media, MediaEvents, Track } from './manager'
+import type { Role } from './ledger'
+
+export type Classify = (status: number, othersOpen: boolean) => Promise<StreamFailure>
+
+export class MseBackend implements Backend {
+  constructor(public decoders: number, public converts: boolean, private classify: Classify) {}
+
+  open(stream: OpenedStream, role: Role, events: MediaEvents): Media {
+    return stream.kind === 'hls'
+      ? new HlsMedia(stream, role, events, this.classify)
+      : new TsMedia(stream, role, events, this.classify)
+  }
+}
+
+class TsMedia extends ElementMedia {
+  private player: import('mpegts.js').default.Player | null = null
+
+  constructor(stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
+    super(events)
+    void this.start(stream, role, classify)
+  }
+
+  private async start(stream: OpenedStream, role: Role, classify: Classify) {
+    const { default: mpegts } = await import('mpegts.js')
+    if (this.closed) return
+    mpegts.LoggingControl.applyConfig({ enableAll: false, enableError: false, enableWarn: false })
+    const main = role === 'main'
+    const player = mpegts.createPlayer(
+      { type: 'mpegts', isLive: true, url: stream.url, cors: true },
+      {
+        enableStashBuffer: true,
+        stashInitialSize: 128 * 1024,
+        lazyLoad: false,
+        // Previews can be promoted, but they only need a short history.
+        autoCleanupSourceBuffer: true,
+        autoCleanupMaxBackwardDuration: main ? 150 : 40,
+        autoCleanupMinBackwardDuration: main ? 120 : 20,
+      },
+    )
+    this.player = player
+    player.on(mpegts.Events.ERROR, (type: string, detail: string, info: { code?: number; msg?: string }) => {
+      if (type === mpegts.ErrorTypes.NETWORK_ERROR) {
+        const status = detail === mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID ? info?.code ?? 0 : 0
+        void classify(status, stream.othersOpen).then((failure) => this.fail(failure))
+      } else {
+        this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+      }
+    })
+    // Codecs the demuxer doesn't know are skipped without an error.
+    let fed = 0
+    player.on(mpegts.Events.STATISTICS_INFO, (info: { speed?: number }) => {
+      if (!this.started && (info.speed ?? 0) > 0 && ++fed === 12) this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+    })
+    player.on(mpegts.Events.LOADING_COMPLETE, () => this.fail(new StreamFailure('server', 'The stream ended.')))
+    player.attachMediaElement(this.video)
+    player.load()
+    void this.video.play().catch(() => {})
+  }
+
+  protected release() {
+    try {
+      this.player?.destroy()
+    } catch {
+      // Already torn down by its own error handling.
+    }
+    this.player = null
+  }
+}
+
+class HlsMedia extends ElementMedia {
+  private hls: import('hls.js').default | null = null
+
+  constructor(stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
+    super(events)
+    void this.start(stream, role, classify)
+  }
+
+  private async start(stream: OpenedStream, role: Role, classify: Classify) {
+    const { default: Hls } = await import('hls.js')
+    if (this.closed) return
+    const main = role === 'main'
+    const hls = new Hls({
+      backBufferLength: main ? 120 : 10,
+      maxBufferLength: main ? 30 : 8,
+      // A preview doesn't need more than the smallest picture that fills it.
+      capLevelToPlayerSize: !main,
+      startLevel: main ? -1 : 0,
+    })
+    this.hls = hls
+    let recovered = false
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      if (!data.fatal) return
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        void classify(data.response?.code ?? 0, stream.othersOpen).then((failure) => this.fail(failure))
+      } else if (this.started && !recovered) {
+        recovered = true
+        hls.recoverMediaError()
+      } else {
+        this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+      }
+    })
+    hls.loadSource(stream.url)
+    hls.attachMedia(this.video)
+  }
+
+  protected tracks() {
+    const hls = this.hls
+    if (!hls) return {}
+    const track = (active: number) => (t: { name: string; lang?: string }, i: number): Track => ({
+      id: String(i), label: t.name || t.lang || `Track ${i + 1}`, active: i === active,
+    })
+    return { audio: hls.audioTracks.map(track(hls.audioTrack)), subtitles: hls.subtitleTracks.map(track(hls.subtitleTrack)) }
+  }
+
+  select(kind: 'audio' | 'subtitles', id: string | null) {
+    if (!this.hls) return
+    if (kind === 'audio' && id !== null) this.hls.audioTrack = Number(id)
+    if (kind === 'subtitles') this.hls.subtitleTrack = id === null ? -1 : Number(id)
+  }
+
+  protected release() {
+    this.hls?.destroy()
+    this.hls = null
+  }
+}
