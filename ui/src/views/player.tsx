@@ -7,8 +7,8 @@ import { onAction, type Action } from '../nav/keys'
 import type { TileState } from '../playback/manager'
 import { split } from '../playback/wall'
 import {
-  call, channelOn, clock, details, focusTile, front, main, modality, multi, muted, openGuide, openPicker, picking, platform, player, playing,
-  removeTile, setDetails, setSolo, setTheatre, setVolume, solo, state, stopWatching, tiles, toggleFavourite, toggleMute, watch, zap,
+  back, call, channelOn, clock, details, focusTile, front, main, modality, multi, muted, openGuide, openPicker, openPlayer, picking, platform, player, playing, previous,
+  removeTile, setDetails, setSolo, setVolume, solo, state, stopWatching, theatre, tiles, toggleFavourite, toggleMute, watch, zap,
 } from '../store'
 
 const HIDE_AFTER = 5000
@@ -125,11 +125,14 @@ export const Theatre = () => {
   createEffect(() => { root.classList.toggle('is-idle', !shown()); document.body.classList.toggle('is-idle', !shown()) })
 
   const pauseToggle = () => player.control((m) => (main.paused ? m.play() : m.pause()))
-  const leave = async () => {
+  /** The key leaves full screen first; the button on screen does both at once. */
+  const leave = async (straight = false) => {
     if (solo() && multi()) return setSolo(false)
-    if (await platform.fullscreen?.leave()) return
-    setTheatre(false)
+    if ((await platform.fullscreen?.leave()) && !straight) return
+    // A second press may have got here first.
+    if (theatre()) back()
   }
+  const BackButton = () => <Show when={!platform.tv}><Button label="Back" icon="back" mouse onPress={() => void leave(true)} /></Show>
   /** Arrows move the ring between channels, and down from the last row to the controls. */
   const steer = (direction: 'up' | 'down' | 'left' | 'right') => {
     const here = document.activeElement as HTMLElement | null
@@ -220,13 +223,14 @@ export const Theatre = () => {
         <div class="wallbar" aria-hidden={!shown()}>
           <p><b>{channel()?.title}</b>{current()?.title}</p>
           <div class="controls" data-nav="row" data-closed>
+            <BackButton />
             <Button label="TV guide" icon="guide" default onPress={openGuide} />
             <Button label="Choose channels" icon="multi" onPress={() => openPicker()} />
             <Button label="Enlarge" icon="enlarge" onPress={() => setSolo(true)} />
             <Button label="Remove" icon="close" onPress={() => { const t = tiles.find((x) => x.id === front()); if (t) removeTile(t) }} />
             <Button label={muted() ? 'Unmute' : 'Mute'} icon={muted() || state.prefs.volume === 0 ? 'muted' : 'volume'} kind="round" onPress={toggleMute} />
             <Volume />
-            <Button label="Mini player" icon="pip" kind="round" onPress={() => setTheatre(false)} />
+            <Button label="Mini player" icon="pip" kind="round" onPress={back} />
             <Show when={platform.fullscreen}><Button label="Full screen" icon="full" kind="round" onPress={() => void platform.fullscreen!.toggle()} /></Show>
           </div>
         </div>
@@ -234,7 +238,7 @@ export const Theatre = () => {
       <Show when={!many()}><div class="osd" aria-hidden={!shown()}>
         <div class="osd__top">
           <div class="controls" data-nav="row">
-            <Button label="TV guide" icon="guide" onPress={openGuide} />
+            <BackButton />
             <Show when={player.capacity > 1}>
               <Show when={multi()} fallback={<Button label="Multiview" icon="multi" onPress={() => openPicker()} />}><Button label={`Show all ${tiles.length}`} icon="multi" onPress={() => setSolo(false)} /></Show>
             </Show>
@@ -259,8 +263,9 @@ export const Theatre = () => {
               <Show when={main.audio.length > 1}><Button label="Audio" icon="audio" kind="round" onPress={() => setMenu('audio')} /></Show>
               <Button label={muted() ? 'Unmute' : 'Mute'} icon={muted() || state.prefs.volume === 0 ? 'muted' : 'volume'} kind="round" onPress={toggleMute} />
               <Volume />
-              <Button label="Mini player" icon="pip" kind="round" onPress={() => setTheatre(false)} />
+              <Button label="Mini player" icon="pip" kind="round" onPress={back} />
               <Button label={channel()?.favourite ? 'Saved' : 'Save channel'} icon="heart" kind="round" active={channel()?.favourite} onPress={() => void toggleFavourite(channel())} />
+              <Button label="TV guide" icon="guide" kind="round" onPress={openGuide} />
               <Show when={platform.fullscreen}><Button label="Full screen" icon="full" kind="round" onPress={() => void platform.fullscreen!.toggle()} /></Show>
             </div>
             <Show when={next()}>
@@ -299,13 +304,13 @@ export const Dock = () => {
   onMount(() => setSolo(false))
   return (
     <aside class="dock" aria-label={`Playing ${playing()?.title}`}>
-      <button type="button" class="dock__video" tabindex="-1" aria-label="Back to full screen" onClick={() => setTheatre(true)}>
+      <button type="button" class="dock__video" tabindex="-1" aria-label="Back to full screen" onClick={openPlayer}>
         <Wall small />
         <Show when={!multi() && (main.phase === 'opening' || main.phase === 'retrying')}><Loop /></Show>
         <Show when={!multi() && main.phase === 'failed'}><span>Stopped</span></Show>
       </button>
       <div class="dock__bar">
-        <span><b>{playing()?.title}{multi() && ` and ${tiles.length - 1} more`}</b><Show when={modality() === 'keys'}><small>Back stops it</small></Show></span>
+        <span><b>{playing()?.title}{multi() && ` and ${tiles.length - 1} more`}</b><Show when={modality() === 'keys' && !previous()}><small>Back stops it</small></Show></span>
         <Show when={modality() === 'pointer'}>
           <button type="button" tabindex="-1" aria-label={muted() ? 'Unmute' : 'Mute'} onClick={toggleMute}>{muted() ? 'Unmute' : 'Mute'}</button>
           <button type="button" tabindex="-1" aria-label="Stop" onClick={stopWatching}>Stop</button>

@@ -1,11 +1,11 @@
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { Loop } from './components/brand'
-import { Header } from './components/header'
+import { Header, mouseBack } from './components/header'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import {
-  background, details, dropPreview, go, main, modality, openGuide, picking, platform, playing, refreshStale, retryPreview, revision, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
+  back, background, details, dropPreview, go, main, modality, openGuide, openPlayer, picking, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -56,20 +56,33 @@ export const App = () => {
     last = [event.screenX, event.screenY]
     if (modality() !== 'pointer') { setModality('pointer'); dropPreview() }
   }
+  /** The mouse's own Back button. */
+  const onSide = (event: MouseEvent) => {
+    if (event.button !== 3) return
+    event.preventDefault()
+    if (event.type === 'mouseup' && !setup() && !intro()) mouseBack()
+  }
   onMount(() => {
     onCleanup(watchKeys(window))
+    window.addEventListener('mousedown', onSide)
+    window.addEventListener('mouseup', onSide)
     window.addEventListener('keydown', onKey)
     window.addEventListener('focusin', onFocus)
     window.addEventListener('pointermove', onPointer, true)
     document.addEventListener('visibilitychange', () => background(document.hidden))
     if (!setup()) void refreshStale()
   })
-  onCleanup(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
+  onCleanup(() => { window.removeEventListener('mousedown', onSide); window.removeEventListener('mouseup', onSide); window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
   createEffect(() => { document.body.dataset.modality = modality() })
   createEffect(() => { document.body.classList.toggle('in-theatre', theatre()) })
   // A preview turned away while the main channel was starting gets another go.
   createEffect(on(() => main.phase, (phase) => { if (phase === 'playing' && !theatre()) retryPreview() }, { defer: true }))
-  createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(resume) }, { defer: true }))
+  createEffect(on([theatre, view], ([open, page], before) => {
+    if (!before || open === before[0]) return
+    if (open) dropPreview()
+    // A page that has just opened finds its own place.
+    else if (page === before[1]) queueMicrotask(resume)
+  }))
   // New data can take away the very item the viewer was on.
   createEffect(on(revision, () => setTimeout(() => {
     if (modality() === 'keys' && !setup() && !theatre() && !details() && !picking() && !editing()) resume()
@@ -89,16 +102,17 @@ export const App = () => {
       case 'search': go('search'); return true
       case 'mute': toggleMute(); return true
       case 'fullscreen': void platform.fullscreen?.toggle(); return true
-      case 'playpause': case 'play': if (playing()) setTheatre(true); return !!playing()
+      case 'playpause': case 'play': if (playing()) openPlayer(); return !!playing()
       case 'stop': if (playing()) stopWatching(); return true
       case 'back': {
+        if (back()) return true
+        // Home, with nowhere left to go back to.
+        if (modality() === 'pointer') return false
+        if (playing()) { stopWatching(); return true }
         if (document.activeElement?.closest('.header')) {
-          if (playing()) stopWatching()
-          else if (view() !== 'home') go('home')
-          else if (platform.tv) setLeaving(true)
+          if (platform.tv) setLeaving(true)
           return true
         }
-        if (playing() && view() === 'home') { stopWatching(); return true }
         return focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`))
       }
       default: return false

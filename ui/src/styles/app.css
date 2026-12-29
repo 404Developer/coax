@@ -134,7 +134,8 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .pill.is-active .pill__dot { width: 1.3rem; margin-right: 1.3rem; }
 .pill--icon { padding: 0 1.4rem; }
 .pill--icon.is-active { color: var(--copper); }
-[data-modality='pointer'] .pill:hover { color: var(--cream); }
+.pill[disabled] { opacity: .35; }
+[data-modality='pointer'] .pill:not([disabled]):hover { color: var(--cream); }
 [data-modality='keys'] .pill:focus { background: var(--cream); color: var(--ink); }
 .header__clock { margin-left: auto; display: flex; align-items: center; font-weight: 600; font-size: 3.2rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .header__clock img { width: 5.6rem; height: 5.6rem; margin-right: 2rem; }

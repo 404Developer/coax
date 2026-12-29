@@ -15,7 +15,7 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 - **Core, 43 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data.
-- **Playback and remote, 42 tests:** connection limits, previews and their sound, reconnecting, fallback
+- **Playback, remote and Back, 46 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
@@ -34,6 +34,7 @@ extra ones as real services do.
 | Hover previews, and previews turned off | Pass | No mouse | Pass | Needs video |
 | Several channels at once: the limit, one sound that follows the ring, enlarging without reconnecting, the corner, removing one | Pass, 8 channels | Pass, 2 channels. Also 4, with a test-only switch, as the emulator reports room for 2 | Not offered: one decoder | Not offered |
 | The player's **TV guide** button opens the guide on the channel being watched | Pass | Pass | Pass | Pass |
+| Back retraces every page to the same card, list position, programme and search | Pass | Pass | Pass | Pass |
 | Long titles stay clear of the top bar | Pass | Pass | Pass | Pass |
 | Title bar: buttons, maximise and restore, full screen. Resizing edges, double-click and minimise were checked separately. | Pass | No window | No window | No window |
 | Formats (below) | Pass | Pass | Pass | Needs video |

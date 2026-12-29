@@ -52,7 +52,15 @@ export function focusFirst(root: ParentNode = scope()) {
 /** Where the viewer last was on the page behind menus and the player. */
 let place: { el: HTMLElement; list: HTMLElement | null; box: Box } | null = null
 
+/** The last thing used on the page itself, rather than in the menu above it. */
+let used: HTMLElement | null = null
+export const lastUsed = () => (used?.isConnected ? used : null)
+
+/** Focus for something already in its place: nothing scrolls. */
+export const settle = (el: HTMLElement | null | undefined) => el?.focus({ preventScroll: true })
+
 export function remember(el: HTMLElement) {
+  if (el.matches('.view [data-f]')) used = el
   if (el.matches('.shell [data-f]')) place = { el, list: el.closest('[data-scroll]'), box: el.getBoundingClientRect() }
 }
 

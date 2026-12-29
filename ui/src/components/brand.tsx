@@ -30,6 +30,7 @@ const PATHS = {
   settings: 'M10.300 2h3.400l.5 2.600 1.800 1 2.500-.9 1.700 3-2 1.700v2.100l2 1.700-1.700 3-2.500-.9-1.800 1-.5 2.700h-3.400l-.5-2.700-1.800-1-2.500.9-1.700-3 2-1.700V9.400l-2-1.700 1.700-3 2.500.9 1.800-1zM12 7.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   full: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   close: 'm6.400 5 5.600 5.600L17.600 5 19 6.400 13.400 12l5.600 5.600-1.400 1.400-5.600-5.600L6.400 19 5 17.600l5.600-5.600L5 6.400z',
+  back: 'M20 11H7.8l5.600-5.600L12 4l-8 8 8 8 1.400-1.400L7.800 13H20z',
   plus: 'M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z',
   multi: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
   enlarge: 'M3 4h18v16H3zm2 2v12h14V6zm2 2h10v8H7z',
@@ -48,10 +49,12 @@ export const Button = (props: {
   default?: boolean
   disabled?: boolean
   active?: boolean
+  /** For the mouse only: keys have their own way to do this. */
+  mouse?: boolean
   onPress: () => void
 }) => (
   <button
-    type="button" class={`btn btn--${props.kind ?? 'plain'}`} classList={{ 'is-active': props.active }} data-f
+    type="button" class={`btn btn--${props.kind ?? 'plain'}`} classList={{ 'is-active': props.active }} data-f={props.mouse ? undefined : ''} tabindex={props.mouse ? -1 : undefined}
     data-default={props.default ? '' : undefined} disabled={props.disabled} aria-label={props.label} aria-pressed={props.active}
     title={props.kind === 'round' || props.kind === 'ring' ? props.label : undefined} onClick={() => props.onPress()}
   >

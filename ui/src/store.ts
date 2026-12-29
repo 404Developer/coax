@@ -1,6 +1,7 @@
-import { batch, createSignal } from 'solid-js'
+import { batch, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { now, type AppState, type Channel, type Prefs, type Progress, type Programme, type Source } from './engine/types'
+import { follow, retrace, type Place } from './nav/trail'
 import type { Platform } from './platform'
 import { ConnectionLedger } from './playback/ledger'
 import { PlaybackManager, type Layout, type MainState, type PreviewState, type TileState } from './playback/manager'
@@ -179,7 +180,7 @@ export function watch(channel: Channel, from?: Channel[]) {
   batch(() => {
     setPlaying(channel)
     setDetails(null)
-    setTheatre(true)
+    openPlayer()
   })
   void call('recent', { id: channel.id }).then(() => setRevision((n) => n + 1))
 }
@@ -235,7 +236,7 @@ export function watchTogether(channels: Channel[], ahead = playing()?.id) {
     setPicking(null)
     setDetails(null)
     setSolo(false)
-    setTheatre(true)
+    openPlayer()
   })
   // The one in front goes in last, as the latest.
   const seen = [...channels.filter((c) => c !== first), first]
@@ -280,14 +281,20 @@ export function togglePick(channel: Channel) {
   setPicking([...list, channel])
 }
 
-export function stopWatching() {
+function silence() {
   clearTimeout(zapTimer)
   batch(() => {
-    setTheatre(false)
     setSolo(false)
     setPlaying(null)
   })
   void player.stop()
+}
+
+export function stopWatching() {
+  batch(() => {
+    silence()
+    if (theatre()) back()
+  })
 }
 
 export async function setVolume(volume: number) {
@@ -335,17 +342,74 @@ export function dropPreview() {
   void player.stopPreview()
 }
 
+// ---- getting around --------------------------------------------------------
+
+type Spot = Place<ViewName | 'player'>
+const [trail, setTrail] = createSignal<Spot[]>([])
+/** Asks the page on screen how to find its way back to how it looks now. */
+let keeper: (() => unknown) | null = null
+let returning: Spot | null = null
+
+/**
+ * For a page to call as it opens. `save` is asked when the viewer moves on; if
+ * Back brings them here again, the page gets that answer to start from.
+ */
+export function recall<T>(page: ViewName, save: () => T): T | undefined {
+  keeper = save
+  onCleanup(() => { if (keeper === save) keeper = null })
+  const memory = returning?.view === page ? returning.memory : undefined
+  returning = null
+  return memory as T | undefined
+}
+
+const here = (): Spot => (theatre() ? { view: 'player' } : { view: view(), memory: keeper?.() })
+
+/** Where Back leads: the way the viewer came, and in the end Home. */
+const behind = (): { to: Spot; rest: Spot[] } | null =>
+  retrace(trail(), (place) => place !== 'player' || !!playing()) ?? (theatre() || view() !== 'home' ? { to: { view: 'home' }, rest: [] } : null)
+export const previous = () => behind()?.to.view ?? null
+
+/** Returns to the previous place as it was left. False when there is none. */
+export function back(): boolean {
+  const way = behind()
+  if (!way) return false
+  const { to, rest } = way
+  dropPreview()
+  batch(() => {
+    setTrail(rest)
+    if (to.view === 'player') return void setTheatre(true)
+    // A page still open under the player is just as it was.
+    if (to.view !== view()) {
+      returning = to
+      setViewArg(null)
+      setView(to.view)
+    }
+    setTheatre(false)
+  })
+  return true
+}
+
+export function openPlayer() {
+  if (theatre()) return
+  batch(() => {
+    setTrail(follow(trail(), here(), 'player'))
+    setTheatre(true)
+  })
+}
+
 /** The guide opens on whatever is being watched. */
 export function openGuide() {
   const id = playing()?.id ?? null
   // A channel that failed leaves nothing to keep in the corner.
-  if (main.phase === 'failed' && !multi()) stopWatching()
+  if (main.phase === 'failed' && !multi()) silence()
   go('guide', id)
 }
 
 export function go(next: ViewName, arg: string | null = null) {
   dropPreview()
   batch(() => {
+    if (theatre() || view() !== next) setTrail(follow(trail(), here(), next))
+    returning = null
     setViewArg(arg)
     setView(next)
     setTheatre(false)

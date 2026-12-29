@@ -45,6 +45,13 @@ Every open stream is a lease in `ui/src/playback/ledger.ts`.
 - Android reports how many videos its hardware decodes at once. Coax also leaves about 40 MB of the
   app's memory for each, and counts software decoders as two at most.
 
+## Back
+
+`ui/src/nav/trail.ts` keeps the places the viewer came through, each one once, so Back never goes in
+circles and always ends at Home. The player is one of those places while something is on. A page calls
+`recall` as it opens: it says what to keep when the viewer moves on (a category, a scroll position, a
+search), and gets it back when Back returns there.
+
 ## The Windows title bar
 
 The window has no system frame. `ui/src/platform/titlebar.tsx` draws the bar, and the page starts below

@@ -5,20 +5,41 @@ import { Button, Loop, Meter, Tags } from '../components/brand'
 import { Row } from '../components/card'
 import { PreviewNote } from '../components/stage'
 import { headline, left, progress, span, time } from '../format'
-import { focused, focusFirst } from '../nav/focus'
-import { call, clock, dropPreview, go, modality, preview, revision, setDetails, theatre, toggleFavourite, wantPreview, watch } from '../store'
+import { focused, focusFirst, lastUsed, settle } from '../nav/focus'
+import { call, clock, dropPreview, go, modality, preview, recall, revision, setDetails, theatre, toggleFavourite, wantPreview, watch } from '../store'
 import { steady } from '../steady'
 
 const region = () => (navigator.language.split('-')[1] ?? '').toUpperCase()
+
+/** What Back restores. Rows go by their id: watching something can add one or move them. */
+interface Memory {
+  picked: Channel | null
+  turn: number
+  /** The row at the top, and how far it was scrolled. */
+  top: { row: string; at: number; by: number }
+  rails: Record<string, number>
+  used: { row: string; id?: string } | null
+}
 
 export const Home = () => {
   let rows!: HTMLDivElement
   let host: HTMLDivElement | undefined
   let title: HTMLHeadingElement | undefined
   const [home] = createResource(revision, () => call<{ hero: Channel[]; rows: HomeRow[] }>('home', { region: region() }), { storage: steady })
-  const [picked, setPicked] = createSignal<Channel | null>(null)
-  const [turn, setTurn] = createSignal(0)
-  const [top, setTop] = createSignal(0)
+  const unit = () => parseFloat(getComputedStyle(document.documentElement).fontSize)
+  const rails = () => Array.from(rows.querySelectorAll<HTMLElement>('.row__rail'))
+  const before: Memory | undefined = recall<Memory>('home', () => {
+    const [card, ids, height] = [lastUsed(), (home.latest?.rows ?? []).map((r) => r.id), 37 * unit()]
+    const [at, row] = [Math.floor(rows.scrollTop / height), rails().findIndex((r) => r.contains(card))]
+    return {
+      picked: picked(), turn: turn(), top: { row: ids[at], at, by: rows.scrollTop / height - at },
+      rails: Object.fromEntries(rails().map((r, i) => [ids[i], r.scrollLeft])),
+      used: row < 0 ? null : { row: ids[row], id: card!.dataset.id },
+    }
+  })
+  const [picked, setPicked] = createSignal<Channel | null>(before?.picked ?? null)
+  const [turn, setTurn] = createSignal(before?.turn ?? 0)
+  const [top, setTop] = createSignal(before ? (before.top.at + before.top.by) * 37 * unit() : 0)
   const [scrolled, setScrolled] = createSignal(false)
 
   // With a remote the stage follows focus; with a mouse it rotates highlights
@@ -39,8 +60,20 @@ export const Home = () => {
     setTop(rows.scrollTop)
     setScrolled(modality() === 'pointer' && rows.scrollTop > 40)
   }
-  onMount(() => createEffect(on(home, (ready) => { if (ready && !focused() && !theatre()) focusFirst(rows) })))
-  const unit = () => parseFloat(getComputedStyle(document.documentElement).fontSize)
+  let back = before
+  const arrive = ({ top, rails: lefts, used }: Memory, now: HomeRow[]) => {
+    const ids = now.map((r) => r.id)
+    const at = ids.indexOf(top.row)
+    rows.scrollTop = ((at < 0 ? top.at : at) + top.by) * 37 * unit()
+    // Brings in the cards of the rows now in view.
+    setTop(rows.scrollTop)
+    rails().forEach((r, i) => { r.scrollLeft = lefts[ids[i]] ?? 0 })
+    if (used) settle(rails()[ids.indexOf(used.row)]?.querySelector<HTMLElement>(used.id ? `[data-id="${used.id}"]` : '.card--all'))
+  }
+  onMount(() => createEffect(on(home, (ready) => {
+    if (ready && back) { const memory = back; back = undefined; arrive(memory, ready.rows) }
+    if (ready && !focused() && !theatre()) focusFirst(rows)
+  })))
   const near = (i: number) => Math.abs(i - top() / (37 * unit())) < 3.5
   // A title that needs two lines gets smaller ones, to leave the header its space.
   createEffect(on(() => subject() && headline(subject()!), () => {

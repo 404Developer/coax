@@ -6,7 +6,7 @@ import { PreviewNote } from '../components/stage'
 import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
 import { onAction, pressOrHold } from '../nav/keys'
-import { call, clock, details, dropPreview, go, modality, platform, preview, revision, setDetails, setViewArg, state, theatre, viewArg, wantPreview, watch } from '../store'
+import { call, clock, details, dropPreview, go, modality, platform, preview, recall, revision, setDetails, setViewArg, state, theatre, viewArg, wantPreview, watch } from '../store'
 import { steady } from '../steady'
 
 const HALF = 1800
@@ -19,16 +19,22 @@ const REACH = 6 * 3600
 const SCALE = 1.25
 const ROW_REM = 7.4
 
+interface Filter { group?: string; list?: 'favourites'; name: string }
+/** What Back restores. */
+interface Memory { start: number; row: number; top: number; cursor: number; filter: Filter; guided: boolean }
+
 export const Guide = () => {
   let grid!: HTMLDivElement
   let host: HTMLDivElement | undefined
   const floor = () => Math.floor(clock() / HALF) * HALF
-  const [start, setStart] = createSignal(floor())
-  const [row, setRow] = createSignal(0)
-  const [top, setTop] = createSignal(0)
-  const [cursor, setCursor] = createSignal(clock())
-  const [filter, setFilter] = createSignal<{ group?: string; list?: 'favourites'; name: string }>({ name: 'All channels' })
-  const [guided, setGuided] = createSignal(state.providers.some((p) => p.stats.programmes > 0))
+  const before: Memory | undefined = recall<Memory>('guide', () => ({ start: start(), row: row(), top: top(), cursor: cursor(), filter: filter(), guided: guided() }))
+  // Time has passed since: what is over isn't shown again.
+  const [start, setStart] = createSignal(Math.max(floor(), before?.start ?? 0))
+  const [row, setRow] = createSignal(before?.row ?? 0)
+  const [top, setTop] = createSignal(before?.top ?? 0)
+  const [cursor, setCursor] = createSignal(Math.max(clock(), before?.cursor ?? 0))
+  const [filter, setFilter] = createSignal<Filter>(before?.filter ?? { name: 'All channels' })
+  const [guided, setGuided] = createSignal(before?.guided ?? state.providers.some((p) => p.stats.programmes > 0))
   const [total, setTotal] = createSignal<number | null>(null)
   const [chunks, setChunks] = createSignal<Record<string, GuideRow[]>>({})
   const [options, setOptions] = createSignal(false)
@@ -69,10 +75,10 @@ export const Guide = () => {
       setChunks((old) => ({ ...old, [key]: reply.rows }))
     })
   }
-  createEffect(on([source, listing], ([, now], before) => batch(() => {
+  createEffect(on([source, listing], ([, now], last) => batch(() => {
     setChunks({})
-    // The same channels with newer data keep the viewer's place.
-    if (now === before?.[1]) return
+    // The same channels with newer data keep the viewer's place, and so does coming back.
+    if (!last || now === last[1]) return
     setTotal(null)
     setRow((n) => (n < ROWS ? n : 0))
     setTop((n) => (n < ROWS ? n : 0))
@@ -300,7 +306,7 @@ const Options = (props: {
   current: string
   guided: boolean
   onGuided: (value: boolean) => void
-  onPick: (filter: { group?: string; list?: 'favourites'; name: string }) => void
+  onPick: (filter: Filter) => void
   onClose: () => void
 }) => {
   let root!: HTMLDivElement

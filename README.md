@@ -95,7 +95,7 @@ on Windows, fewer on most Android TVs, and one on LG TVs, where multiview isn't 
 | --- | --- | --- |
 | Move, select | Arrows, OK | Arrows, Enter |
 | Programme details | Hold OK, or Info | Hold Enter, right-click or I |
-| Back | Back | Esc or Backspace |
+| Back to where you were | Back | Esc, Backspace, the arrow button or the mouse’s Back button |
 | Change channel | CH up and down, or number keys | Page Up and Page Down, or number keys |
 | Pause, stop | Play/Pause, Stop | Space |
 | Guide, search | Guide, or **TV guide** in the player | G, / |

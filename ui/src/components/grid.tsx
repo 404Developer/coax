@@ -1,12 +1,15 @@
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { Channel } from '../engine/types'
-import { focus } from '../nav/focus'
+import { focus, lastUsed, settle } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { modality, revision } from '../store'
 import { Card, type Picking } from './card'
 import { Loop } from './brand'
 
 const PAGE = 60
+
+/** Where in the list the viewer was, counted in channels so that it holds for any window size. */
+export interface Spot { at: number; index: number | null }
 
 /**
  * A grid over any number of channels. Only visible rows exist in the page, and
@@ -19,6 +22,10 @@ export const Grid = (props: {
   empty: JSX.Element
   onFocus?: (channel: Channel) => void
   pick?: Picking
+  /** Opens the first list here. */
+  spot?: Spot
+  /** Receives a function that tells where the viewer is now. */
+  where?: (read: () => Spot) => void
 }) => {
   let root!: HTMLDivElement
   const [total, setTotal] = createSignal<number | null>(null)
@@ -27,6 +34,7 @@ export const Grid = (props: {
   const [top, setTop] = createSignal(0)
   let wanted = new Set<number>()
   let turn = 0
+  let waiting = props.spot
 
   const measure = () => setSize({ width: root.clientWidth, height: root.clientHeight, unit: parseFloat(getComputedStyle(document.documentElement).fontSize) })
   onMount(() => {
@@ -37,6 +45,7 @@ export const Grid = (props: {
 
   const columns = createMemo(() => Math.max(1, Math.floor((size().width + 2.4 * size().unit) / (34.4 * size().unit))))
   const rowHeight = () => 31 * size().unit
+  const offset = (at: number) => (at / columns()) * rowHeight()
   const rowCount = () => Math.ceil((total() ?? 0) / columns())
   const visible = createMemo(() => {
     const first = Math.max(0, Math.floor(top() / rowHeight()) - 1)
@@ -54,6 +63,7 @@ export const Grid = (props: {
       setTotal(total)
       setPages((old) => ({ ...old, [page]: items }))
     })
+    if (waiting) arrive(waiting)
   }
   const pagesInView = () => {
     const [rows, cols] = [visible(), columns()]
@@ -70,19 +80,37 @@ export const Grid = (props: {
       setPages((old) => Object.fromEntries(Object.entries(old).filter(([page]) => near.includes(Number(page)))))
       return near.forEach((page) => void fetchPage(page))
     }
+    if (before) waiting = undefined
     batch(() => {
       setPages({})
       setTotal(null)
-      setTop(0)
+      setTop(offset(waiting?.at ?? 0))
     })
     if (root) root.scrollTop = 0
-    void fetchPage(0)
+    void fetchPage(Math.floor((waiting?.at ?? 0) / PAGE))
   }))
   createEffect(() => {
     for (const page of pagesInView()) if (page * PAGE < (total() ?? 1)) void fetchPage(page)
   })
   const at = (index: number) => pages()[Math.floor(index / PAGE)]?.[index % PAGE]
   const loaded = () => Object.keys(pages()).map(Number).sort((a, b) => a - b).flatMap((p) => pages()[p])
+
+  const seek = (selector: string, found: (el: HTMLElement) => void, tries = 60) => {
+    const el = root.querySelector<HTMLElement>(selector)
+    if (el) found(el)
+    else if (tries) requestAnimationFrame(() => seek(selector, found, tries - 1))
+  }
+  const arrive = ({ at, index }: Spot) => {
+    waiting = undefined
+    root.scrollTop = offset(at)
+    setTop(root.scrollTop)
+    // Unless the viewer has already gone on to something else here.
+    if (index !== null) seek(`[data-index="${index}"] [data-id]`, (el) => { if (!document.activeElement?.closest('.view')) settle(el) })
+  }
+  props.where?.(() => {
+    const cell = lastUsed()?.closest<HTMLElement>('[data-index]')
+    return { at: (root.scrollTop / rowHeight()) * columns(), index: cell && root.contains(cell) ? Number(cell.dataset.index) : null }
+  })
 
   // Focus moves by index, because the next row may not exist in the page yet.
   onCleanup(onAction((action) => {
@@ -104,12 +132,7 @@ export const Grid = (props: {
     const target = Math.max(0, Math.min(y, Math.max(y + rowHeight() * 1.3 - size().height, root.scrollTop)))
     root.scrollTop = target
     setTop(target)
-    const seek = (tries: number) => {
-      const el = root.querySelector<HTMLElement>(`[data-index="${next}"] [data-f]`)
-      if (el) focus(el)
-      else if (tries) requestAnimationFrame(() => seek(tries - 1))
-    }
-    seek(60)
+    seek(`[data-index="${next}"] [data-f]`, focus)
     return true
   }, 5))
 

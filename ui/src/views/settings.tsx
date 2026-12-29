@@ -5,20 +5,24 @@ import type { Category, SourceState } from '../engine/types'
 import { ago, count } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, clock, platform, refresh, reload, revision, say, setPrefs, state, work } from '../store'
+import { call, clock, modality, platform, recall, refresh, reload, revision, say, setPrefs, state, work } from '../store'
 import { steady } from '../steady'
 import { SourceForm } from './source-form'
 
 type Section = 'sources' | 'viewing' | 'categories' | 'about'
 const SECTIONS: [Section, string][] = [['sources', 'Sources'], ['viewing', 'Viewing'], ['categories', 'Categories'], ['about', 'About Coax']]
 
+/** What Back restores. */
+interface Memory { section: Section }
+
 export const Settings = () => {
   let side!: HTMLDivElement
   let body!: HTMLDivElement
-  const [section, setSection] = createSignal<Section>('sources')
-  onMount(() => focusFirst(side))
+  const before: Memory | undefined = recall<Memory>('settings', () => ({ section: section() }))
+  const [section, setSection] = createSignal<Section>(before?.section ?? 'sources')
+  onMount(() => focus(side.querySelector<HTMLElement>('.is-active')))
   onCleanup(onAction((action) => {
-    if (action !== 'back' || !body.contains(document.activeElement)) return false
+    if (action !== 'back' || modality() !== 'keys' || !body.contains(document.activeElement)) return false
     return focus(side.querySelector<HTMLElement>('.is-active'))
   }, 3))
   return (

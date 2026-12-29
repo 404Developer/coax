@@ -4,7 +4,9 @@ plugins {
     id("com.android.application")
 }
 
-val appVersion = Regex("\"version\": \"([^\"]+)\"").find(rootDir.resolve("../../package.json").readText())!!.groupValues[1]
+// Read through a provider, so that a new version is noticed by the configuration cache.
+val packageJson = providers.fileContents(rootProject.layout.projectDirectory.file("../../package.json")).asText
+val appVersion = Regex("\"version\": \"([^\"]+)\"").find(packageJson.get())!!.groupValues[1]
 val numbers = appVersion.split(".").map { it.toInt() }
 
 // Release signing lives outside the repository. Without it, release builds are
