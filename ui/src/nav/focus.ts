@@ -71,7 +71,10 @@ export function move(direction: Direction): boolean {
       if (s !== null && s < bestScore) [best, bestScore] = [el, s]
     }
   }
-  return best ? focus(best) : false
+  // Entering a set of choices lands on the current one, not on whatever is below.
+  const choices = sideways ? null : best?.closest<HTMLElement>('[role="radiogroup"]')
+  const chosen = choices && !choices.contains(from) ? choices.querySelector<HTMLElement>('[data-f][aria-checked="true"]') : null
+  return best ? focus(chosen ?? best) : false
 }
 
 /** Scrolls the focused element's own containers, never the page. */

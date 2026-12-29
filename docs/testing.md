@@ -1,0 +1,77 @@
+# What was tested
+
+Version 0.1.0, 28 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
+
+| | Tested on | Not tested |
+| --- | --- | --- |
+| Windows | The release program and its installer, Windows 11 | Windows 10, other graphics cards |
+| Android TV | Android 16 TV emulator with real remote key events, software video decoding | Real TVs and boxes, their hardware decoders, Dolby passthrough |
+| LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
+
+The two old Chromium builds have no H.264 or AAC, so they check the interface, storage, sources,
+search and guide. Edge stands in for playback, with the relay service running in Node.
+
+## Automated tests
+
+- **Core, 42 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+  summer time), guide matching, two sources side by side, masking of private links, saved data.
+- **Playback and remote, 26 tests:** connection limits, previews, reconnecting, fallback players, a
+  random-use test that checks the limit is never passed, key mapping, press against hold.
+- **Windows host, 3 tests:** nothing private on disk in plain text, damaged files rejected, conversion rules.
+
+## The apps, driven end to end
+
+Each scenario starts the app fresh against the demo provider, which counts connections and refuses
+extra ones as real services do.
+
+| Scenario | Windows | Android TV | webOS files in Edge | Chromium 68 and 79 |
+| --- | --- | --- | --- | --- |
+| First run, add a source, Home, guide, play from the guide | Pass | Pass | Pass | Pass, without video |
+| Previews follow focus, one at a time, never past the limit; selecting one keeps its connection | Pass | Pass | Pass | Needs video |
+| Hover previews, and previews turned off | Pass | No mouse | Pass | Needs video |
+| Formats (below) | Pass | Pass | Pass | Needs video |
+| Missing channel, and a stream that drops and reconnects | Pass | Pass | Pass | Needs video |
+| Other devices using the account's streams | Pass | Pass | Pass | Needs video |
+| A second provider added in Settings, restart, edit, remove; no private links in the app's files | Pass | Pass | Pass | Pass |
+| Search, details, saving, channel keys, number keys | Pass | Pass | Pass | Pass |
+| Filling in a form with only the remote | Edited directly | Pass, with the on-screen keyboard open | Pass | Pass |
+| 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
+| Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
+
+## A real service
+
+One account with 42,538 live channels, a 400 MB guide and two allowed streams.
+
+| | Windows | Android TV emulator |
+| --- | --- | --- |
+| Channels ready | 1.6 s | 4.3 s |
+| Guide ready | 5.1 s | 24.3 s |
+| Restart to Home | 0.7 s | 2.5 s |
+| Preview, then the main player on the same connection | Works | Works, 60 frames a second, none dropped |
+| Main player and a preview together | Works | Not checked with this service |
+| Access key on screen or in stored files | No | No |
+
+Going past the real account's limit was not tried on purpose. The demo provider covers that.
+
+## Formats
+
+| | Windows | Android TV | webOS |
+| --- | --- | --- | --- |
+| H.264 with AAC, MPEG-TS | Plays | Plays | Plays in Edge |
+| HLS | Plays | Plays | Plays in Edge |
+| HEVC | Plays, or is converted if the PC can't decode it | Plays | Expected on the TV. Edge refused it with a message. |
+| Dolby Digital sound | Plays, or is converted | Depends on the device. The emulator can't, and Coax said so. | Plays in Edge |
+| MPEG-2 video | Converted | Picture plays. Sound (MP2) depends on the device. | Expected on the TV. Edge refused it with a message. |
+
+"Expected" follows [LG's list of supported formats](https://webostv.developer.lge.com/develop/specifications/video-audio-240), not a test.
+
+## Known limits
+
+- **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
+- **Windows:** converting uses the processor. Interlaced H.264 isn't deinterlaced unless it is converted.
+- **Android TV:** raw MPEG-TS can be paused but not rewound. HLS can. The system may keep the Guide button.
+- **webOS:** one video at a time, so previews stop while a channel plays in the corner. LG removes
+  Developer Mode apps when the mode runs out.
+- An emulated hardware decoder in the Android emulator froze and then crashed the emulator on a real
+  stream. Software decoding played the same source without trouble. Coax reconnects if a picture
+  freezes for ten seconds.

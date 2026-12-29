@@ -243,6 +243,11 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .guide__hints button { display: flex; align-items: center; color: var(--quiet); font-size: 2.2rem; margin-right: 4rem; }
 .dot { width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--copper); margin-right: 1rem; }
 .dot--cream { background: var(--cream); }
+/* On TVs these stand for the remote's coloured keys. */
+.guide__hints--keys .dot--red { background: #D9402F; }
+.guide__hints--keys .dot--green { background: #3FA34D; }
+.guide__hints--keys .dot--yellow { background: #E9B934; }
+.guide__hints--keys .dot--blue { background: #3F7FD1; }
 
 /* ---- channel lists -------------------------------------------------------- */
 

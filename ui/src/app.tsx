@@ -3,7 +3,7 @@ import { Loop } from './components/brand'
 import { Header } from './components/header'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move } from './nav/focus'
-import { actionOf, dispatch, onAction } from './nav/keys'
+import { actionOf, dispatch, onAction, type Action } from './nav/keys'
 import {
   background, details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
@@ -17,6 +17,17 @@ import { Intro, Welcome } from './views/welcome'
 
 const editing = () => document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'range'
 
+/** Ends editing without losing the viewer's place on the page. */
+function stopEditing(action: Action) {
+  const input = document.activeElement as HTMLInputElement
+  const handle = input.parentElement?.querySelector<HTMLElement>('.field__handle')
+  if (handle) focus(handle)
+  // On a computer the field itself is a stop for the arrow keys.
+  else if (action === 'back' || !input.matches('[data-f]')) input.blur()
+  // Back only closes the keyboard; the next one leaves the page.
+  return action === 'back'
+}
+
 export const App = () => {
   const [intro, setIntro] = createSignal(state.prefs.intro || !state.providers.length)
   const [setup, setSetup] = createSignal(!state.providers.length)
@@ -28,7 +39,7 @@ export const App = () => {
     if (!action) return
     if (modality() !== 'keys' && !typing) setModality('keys')
     if (typing && action === 'ok') return
-    if (typing) (document.activeElement as HTMLElement).blur()
+    if (typing && stopEditing(action)) return event.preventDefault()
     if (dispatch(action, event.repeat, event.timeStamp)) event.preventDefault()
   }
   // Leaving a channel for a menu or button ends its preview.
@@ -95,10 +106,9 @@ export const App = () => {
     return true
   }
   // Native remotes report Back outside the page's own key events.
-  ;(window as unknown as { coaxAction?: (action: string) => boolean }).coaxAction = (action) => {
-    if (editing()) (document.activeElement as HTMLElement).blur()
+  ;(window as unknown as { coaxAction?: (action: Action) => boolean }).coaxAction = (action) => {
     setModality('keys')
-    return dispatch(action as never)
+    return (editing() && stopEditing(action)) || dispatch(action)
   }
 
   return (

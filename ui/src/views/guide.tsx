@@ -6,7 +6,7 @@ import { PreviewNote } from '../components/stage'
 import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
 import { onAction, pressOrHold } from '../nav/keys'
-import { call, clock, details, dropPreview, go, modality, preview, revision, setDetails, state, theatre, wantPreview, watch } from '../store'
+import { call, clock, details, dropPreview, go, modality, platform, preview, revision, setDetails, state, theatre, wantPreview, watch } from '../store'
 
 const HALF = 1800
 const DAY = 86400
@@ -243,11 +243,11 @@ export const Guide = () => {
           </Show>
         </Show>
       </div>
-      <div class="guide__hints">
-        <button type="button" onClick={() => setOptions(true)}><i class="dot dot--cream" />Categories</button>
-        <button type="button" onClick={() => go('search')}><i class="dot" />Search</button>
-        <button type="button" onClick={() => shiftDay(-1)}><i class="dot" />Day −</button>
-        <button type="button" onClick={() => shiftDay(1)}><i class="dot" />Day +</button>
+      <div class="guide__hints" classList={{ 'guide__hints--keys': platform.tv }}>
+        <button type="button" onClick={() => setOptions(true)}><i class="dot dot--cream dot--red" />Categories</button>
+        <button type="button" onClick={() => go('search')}><i class="dot dot--green" />Search</button>
+        <button type="button" onClick={() => shiftDay(-1)}><i class="dot dot--yellow" />Day −</button>
+        <button type="button" onClick={() => shiftDay(1)}><i class="dot dot--blue" />Day +</button>
       </div>
       <Show when={options()}>
         <Options

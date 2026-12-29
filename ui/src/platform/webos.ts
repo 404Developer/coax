@@ -29,9 +29,16 @@ function startRelay(): Promise<string | null> {
   return relay
 }
 
-async function through(url: string, headers: Record<string, string>) {
+/** Swaps a link for a local address that says nothing about it. */
+async function through(url: string, headers: Record<string, string>, type?: string) {
   const base = await startRelay()
-  return base && `${base}?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`
+  if (!base) return null
+  try {
+    const reply = await fetch(base, { method: 'POST', body: JSON.stringify({ url, headers, type }), cache: 'no-store' })
+    return reply.ok ? `${base}/${await reply.text()}` : null
+  } catch {
+    return null
+  }
 }
 
 /**

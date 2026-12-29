@@ -49,6 +49,38 @@ export const scenarios = {
     await moving(page, '.theatre', 3000)
   },
 
+  async 'typing with a remote'({ page, note, kind }) {
+    await firstRun(page)
+    if (!(await has(page, '.field__handle'))) return note('fields are edited directly here')
+    const value = (label) => page.eval(`document.querySelector('input[aria-label="${label}"]').value`)
+    const reach = async (key, name) => {
+      for (let i = 0; i < 8 && (await focusedName(page)) !== name; i++) await page.key(key)
+      assert.equal(await focusedName(page), name)
+    }
+    const edit = async (typed) => {
+      await page.key('Enter')
+      await until('typing', () => page.eval(`document.activeElement.tagName === 'INPUT'`))
+      await sleep(kind === 'android' ? 1200 : 0)
+      await page.type(typed)
+    }
+    await reach('ArrowDown', 'Edit Name')
+    await edit('Den')
+    // The first Back belongs to the on-screen keyboard. An arrow then carries on from the field.
+    await page.key('Escape')
+    await sleep(600)
+    await page.key('ArrowDown')
+    assert.equal(await focusedName(page), 'Edit Playlist link')
+    await edit('http://example.com/list.m3u')
+    await page.key('Escape')
+    await sleep(600)
+    if (kind === 'android') await page.key('Escape')
+    assert.equal(await focusedName(page), 'Edit Playlist link', 'Back ended editing and nothing else')
+    assert.deepEqual([await value('Name'), await value('Playlist link')], ['Den', 'http://example.com/list.m3u'])
+    // Going down into the limits lands on the current one.
+    await page.key('ArrowDown'); await page.key('ArrowDown')
+    assert.equal(await page.eval(`document.activeElement.innerText + document.activeElement.getAttribute('aria-checked')`), '1true')
+  },
+
   async 'previews follow the remote and respect the limit'({ page, mock, note, decoders }) {
     if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
@@ -182,47 +214,53 @@ export const scenarios = {
   },
 
   async 'leaving the app and coming back'({ page, mock, note, app }) {
+    if (page.codecs === false) return note('needs video codecs')
     if (!app.leave) return note('only TV apps are put aside like this')
     await firstRun(page)
     await addHarbour(page, mock)
     await openChannel(page, 'Meridian One')
     await moving(page, '.theatre')
-    await app.leave()
+    await app.leave(page)
     await until('the stream to be given back', async () => (await mock.stats()).open === 0, 8000)
     await sleep(1500)
-    await app.comeBack()
+    await app.comeBack(page)
     await until('the channel to return', async () => (await mock.stats()).open === 1, 10000)
     await moving(page, '.theatre')
   },
 
   async 'other devices on the account'({ page, mock, shot, note, decoders }) {
-    if (page.codecs === false || decoders === 1) return note('needs video codecs and two decoders')
+    if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
     await addHarbour(page, mock)
-    await mock.control('control?provider=harbour&elsewhere=1')
-    await openChannel(page, 'Meridian One')
-    await moving(page, '.theatre')
-    await press(page, 'Mini player', '.theatre')
-    await press(page, 'Home', '.header')
-    await page.key('ArrowDown'); await page.key('ArrowDown')
-    await until('a note about the other device', async () => /in use on another device/.test(await text(page, '.toast')), 12000)
-    const { rejected } = await mock.stats()
-    assert.equal(rejected, 1)
-    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp']) { await page.key(key); await sleep(1300) }
-    assert.equal((await mock.stats()).rejected, 1, 'previews pause instead of asking again')
-    await moving(page, '.dock')
-    await page.key('MediaStop')
-    await until('main to stop', async () => (await mock.stats()).open === 0)
+    if (decoders === 1) note('one decoder: no previews beside a channel')
+    else {
+      await mock.control('control?provider=harbour&elsewhere=1')
+      await openChannel(page, 'Meridian One')
+      await moving(page, '.theatre')
+      await press(page, 'Mini player', '.theatre')
+      await press(page, 'Home', '.header')
+      await page.key('ArrowDown'); await page.key('ArrowDown')
+      await until('a note about the other device', async () => /in use on another device/.test(await text(page, '.toast')), 12000)
+      const { rejected } = await mock.stats()
+      assert.equal(rejected, 1)
+      for (const key of ['ArrowDown', 'ArrowRight', 'ArrowUp']) { await page.key(key); await sleep(1300) }
+      assert.equal((await mock.stats()).rejected, 1, 'previews pause instead of asking again')
+      await moving(page, '.dock')
+      await page.key('MediaStop')
+      await until('main to stop', async () => (await mock.stats()).open === 0)
+    }
     await mock.control('control?provider=harbour&elsewhere=2')
     await openChannel(page, 'Harbour News')
     await until('the limit message', async () => /[Cc]onnections? (is|may be) in use/.test(await text(page, '.problem')), 20000)
+    const asked = (await mock.stats()).rejected
+    assert.ok(asked <= (decoders === 1 ? 2 : 3), `asked ${asked} times before giving up`)
     await shot('limit')
     await mock.control('control?provider=harbour&elsewhere=0')
     await press(page, 'Try again', '.problem')
     await moving(page, '.theatre')
   },
 
-  async 'a second provider, restart and removal'({ page, mock, shot, restart, files, archive, note, decoders }) {
+  async 'a second provider, restart and removal'({ page, mock, shot, restart, files, archive, note, decoders, kind }) {
     await firstRun(page)
     await addHarbour(page, mock)
     await press(page, 'Settings', '.header')
@@ -253,13 +291,14 @@ export const scenarios = {
     await until('Home after a restart', () => has(page, '.home .card'), 20000)
     assert.equal(await has(page, '.welcome'), false)
     let read = 0
-    for (const file of files()) {
+    // The browser build is for development; it streams directly and is never shipped.
+    for (const file of kind === 'web' ? [] : files()) {
       let raw
       try { raw = readFileSync(file).toString('latin1') } catch { continue /* the browser holds a few of its own files */ }
       read++
       for (const secret of [KEY, 'lane-pass-789', 'harbour/demo']) assert.ok(!raw.includes(secret), `${secret} found in ${file}`)
     }
-    assert.ok(archive || read > 0, 'there was something to check')
+    assert.ok(kind === 'web' || archive || read > 0, 'there was something to check')
     if (archive) for (const secret of [KEY, 'lane-pass-789']) assert.ok(!archive().includes(secret), `${secret} found in app storage`)
     note(archive ? 'app storage checked for private links' : `files checked for private links: ${read} of ${files().length}`)
     await press(page, 'Settings', '.header')

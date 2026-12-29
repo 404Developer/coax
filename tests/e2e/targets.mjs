@@ -55,6 +55,8 @@ async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.fin
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1920,1080', ...args, 'about:blank'], { stdio: 'ignore' })
     const page = await attach(port)
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
+    // Headless Edge hides its page after a few seconds, and hidden TV apps stop playing.
+    await page.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
     if (before) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: before })
     await page.send('Page.navigate', { url })
     page.codecs = codecs
@@ -113,7 +115,8 @@ async function asWebos(exe, codecs) {
   await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
   const before = `window.PalmServiceBridge = function () { this.call = () => setTimeout(() => this.onservicecallback(JSON.stringify({ returnValue: true, port: ${server.address().port}, key: '${key}' })), 30) }`
   const app = await inBrowser('webos', { exe, file: true, before, codecs, args: codecs ? [] : ['--no-sandbox', '--disable-gpu'] })
-  return { ...app, decoders: 1, clean: () => { server.close(); app.clean() } }
+  const hide = (page, hidden) => page.eval(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange')) })()`)
+  return { ...app, decoders: 1, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
 }
 
 // ---- Android TV --------------------------------------------------------------

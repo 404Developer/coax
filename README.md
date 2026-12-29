@@ -1,0 +1,97 @@
+<p align="center"><img src="docs/images/wordmark.png" alt="Coax" width="280"></p>
+
+<p align="center">Live TV from your own sources, on Windows, Android TV and LG webOS TV.</p>
+
+![Home, with a live preview playing behind the programme details](docs/images/home.png)
+
+Coax plays channels from playlists you add yourself. It comes with no channels, no accounts and no
+links, and it isn't tied to any provider.
+
+- **Home** with what's on now by theme, your saved channels and where you left off
+- **TV guide** in local time, about three days ahead, with details and a preview of the chosen channel
+- **Live previews** when you hover or focus a channel, after a delay you choose, or not at all
+- **Connection limits per source**, so previews never use up the streams your plan allows
+- **Search** across channels and the next 24 hours of programmes
+- **Several sources at once**, each with its own guide links, refresh times and limits
+
+| Guide | Player |
+| --- | --- |
+| ![TV guide](docs/images/guide.png) | ![Player](docs/images/player.png) |
+
+The pictures show the bundled demo provider, not a real service.
+
+## Install
+
+Get the files from the [latest release](https://github.com/404Developer/coax/releases/latest).
+
+### Windows 10 or 11
+
+Run `Coax_*_x64-setup.exe`. It installs for your user only and needs no administrator rights. The
+installer isn't signed with a paid certificate, so Windows may say it protected your PC: choose
+**More info**, then **Run anyway**. Compare the file with `SHA256SUMS.txt` first if you like.
+
+### Android TV and Google TV (Android 7 or newer)
+
+1. On the TV, open **Settings > System > About** and select **Build** seven times to turn on developer options.
+2. In **Developer options**, turn on **USB debugging** (or **Wireless debugging**).
+3. From a computer with [Android platform tools](https://developer.android.com/tools/releases/platform-tools):
+
+   ```
+   adb connect <TV address>
+   adb install coax-android-tv.apk
+   ```
+
+A sideloading app such as Downloader works too.
+
+### LG webOS TV (webOS 5 or newer, 2020 models onwards)
+
+LG only allows apps from outside its store in Developer Mode.
+
+1. Create an account at [webostv.developer.lge.com](https://webostv.developer.lge.com), install **Developer Mode** from the TV's store, sign in and turn it on.
+2. On a computer: `npm install -g @webos-tools/cli`
+3. Add the TV with `ares-setup-device`, then fetch its key with `ares-novacom --device <name> --getkey`.
+4. `ares-install --device <name> app.coaxtv.player_*_all.ipk`
+
+Developer Mode runs out after a while and removes such apps. Extend it in the Developer Mode app.
+
+> The webOS app has been tested in the browser engines those TVs use, but not yet on a TV.
+> [Testing](docs/testing.md) says exactly what was and wasn't checked.
+
+## Add a source
+
+Choose **M3U playlist** and paste the playlist link and, if you have one, the guide (EPG) link. Or
+choose **Xtream login** for a server address, username and password.
+
+Set **Streams allowed at once** to what your plan allows. Coax starts at 1, which plays channels but
+leaves no room for a preview beside them. Under **More options** you can keep streams free for other
+devices, change refresh times, correct guide times and pick a stream format.
+
+For example, if your provider's page shows a playlist link, a guide link and a maximum of two
+connections, paste both links and set the limit to 2.
+
+Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
+logs and error messages. [How that works](docs/architecture.md#private-links).
+
+## Controls
+
+| | Remote | Keyboard |
+| --- | --- | --- |
+| Move, select | Arrows, OK | Arrows, Enter |
+| Programme details | Hold OK, or Info | Hold Enter, right-click or I |
+| Back | Back | Esc or Backspace |
+| Change channel | CH up and down, or number keys | Page Up and Page Down, or number keys |
+| Pause, stop | Play/Pause, Stop | Space |
+| Guide, search | Guide | G, / |
+| Guide: options, search, day before, day after | Red, green, yellow, blue | |
+| Volume, mute, full screen | the TV's own | + and -, M, F |
+
+Android TV may keep the Guide button for its own guide. Coax's is always in the top bar.
+
+## More
+
+- [Building and running](docs/building.md)
+- [What was tested, and what each platform can play](docs/testing.md)
+- [How it works, and adding a new kind of source](docs/architecture.md)
+- [Third-party software](THIRD-PARTY.md)
+
+No licence has been chosen for Coax's own code yet, so all rights are reserved for now.

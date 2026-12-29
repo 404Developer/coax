@@ -15,12 +15,12 @@ export class WebosBackend implements Backend {
   converts = false
   private mse: MseBackend
 
-  constructor(classify: Classify) {
+  constructor(private classify: Classify) {
     this.mse = new MseBackend(1, false, classify)
   }
 
   open(stream: OpenedStream, role: Role, events: MediaEvents): Media {
-    return stream.player === 'mse' ? this.mse.open(stream, role, events) : new PipelineMedia(stream, events)
+    return stream.player === 'mse' ? this.mse.open(stream, role, events) : new PipelineMedia(stream, events, this.classify)
   }
 }
 
@@ -30,17 +30,23 @@ const PROOF_MS = 8000
 class PipelineMedia extends ElementMedia {
   private proof?: ReturnType<typeof setTimeout>
 
-  constructor(stream: OpenedStream, events: MediaEvents) {
+  constructor(private stream: OpenedStream, events: MediaEvents, private classify: Classify) {
     super(events)
     // The declared type picks the pipeline; servers often mislabel streams.
     const source = document.createElement('source')
     source.src = stream.url
     source.type = TYPES[stream.kind]
-    // Says neither what went wrong nor sets `video.error`. The next player gives
-    // a real reason if the source itself is at fault.
-    source.onerror = () => this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+    // Unlike other failures, this one doesn't set `video.error`.
+    source.onerror = () => this.refused()
     this.video.appendChild(source)
     this.video.load()
+  }
+
+  /** A source that said no shouldn't be asked again with another player. */
+  private async refused() {
+    const status = await this.stream.status?.().catch(() => 0) ?? 0
+    if (status >= 400) this.fail(await this.classify(status, this.stream.othersOpen))
+    else this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
   }
 
   /** Some pipelines report playing and then hold one still frame. */
@@ -53,7 +59,7 @@ class PipelineMedia extends ElementMedia {
       this.release()
       super.begin()
     }
-    this.proof = setTimeout(() => this.fail(new StreamFailure('format', "This device can't play the channel's video format.")), PROOF_MS)
+    this.proof = setTimeout(() => void this.refused(), PROOF_MS)
   }
 
   protected release() {

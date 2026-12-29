@@ -40,24 +40,53 @@ function relay() {
     request.on('error', done)
   }
 
+  // Links are exchanged for random ids, so no private link is ever part of an
+  // address that the web engine, the player or a log might keep.
+  const links = new Map()
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }
+
+  function register(ask, answer) {
+    let body = ''
+    ask.setEncoding('utf8')
+    ask.on('data', (part) => {
+      body += part
+      if (body.length > 65536) ask.destroy()
+    })
+    ask.on('end', () => {
+      let link
+      try {
+        link = JSON.parse(body)
+      } catch (error) {
+        answer.writeHead(400, cors)
+        return answer.end()
+      }
+      const id = crypto.randomBytes(16).toString('hex')
+      links.set(id, { url: String(link.url || ''), headers: link.headers || {}, type: link.type || 'application/octet-stream', status: 0 })
+      if (links.size > 40) links.delete(links.keys().next().value)
+      answer.writeHead(200, cors)
+      answer.end(id)
+    })
+  }
+
   const server = http.createServer((ask, answer) => {
-    const url = new URL(ask.url, 'http://localhost')
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }
+    const parts = ask.url.split('?')[0].split('/')
     const refuse = (status) => {
       if (!answer.headersSent) answer.writeHead(status, cors)
       answer.end()
     }
-    if (url.pathname !== '/' + key) return refuse(404)
-    let headers = {}
-    try {
-      headers = JSON.parse(url.searchParams.get('h') || '{}')
-    } catch (error) {
-      return refuse(400)
+    if (parts[1] !== key) return refuse(404)
+    if (ask.method === 'POST') return register(ask, answer)
+    const link = links.get(parts[2])
+    if (!link) return refuse(404)
+    if (parts[3] === 'status') {
+      answer.writeHead(200, cors)
+      return answer.end(String(link.status))
     }
-    get(url.searchParams.get('u') || '', headers, 8, (error, reply, request) => {
+    get(link.url, link.headers, 8, (error, reply, request) => {
       if (error || !reply) return refuse(502)
+      link.status = reply.statusCode
       // Compressed data is passed on as it is; the core unpacks it.
-      answer.writeHead(reply.statusCode, Object.assign({ 'Content-Type': 'application/octet-stream' }, cors))
+      answer.writeHead(reply.statusCode, Object.assign({ 'Content-Type': link.type }, cors))
       reply.pipe(answer)
       // Newer versions report a broken stream as an error, older ones only this.
       reply.on('aborted', () => answer.destroy())

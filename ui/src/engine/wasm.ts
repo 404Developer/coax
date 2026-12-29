@@ -10,7 +10,7 @@ interface StreamInfo { provider: string; channel: string; name: string; urls: st
 export interface Net {
   get(url: string, headers: Record<string, string>): Promise<Response>
   /** A local address that fetches `url`, for players that can't do it as needed. */
-  relay?(url: string, headers: Record<string, string>): Promise<string | null>
+  relay?(url: string, headers: Record<string, string>, type?: string): Promise<string | null>
 }
 
 /** Guide window for TVs, which have a fraction of a desktop's memory. */
@@ -186,11 +186,12 @@ export class WasmEngine implements Engine {
     const headers = headersFor(info.userAgent)
     if (info.referer) headers['Referer'] = info.referer
     const kind = /\.m3u8?($|\?)/i.test(choice.url) ? 'hls' : 'ts'
-    // The TV's own player can't send headers, and a page can't read streams from
-    // every host. Playlists stay direct: their links are relative to the source.
-    const helped = kind === 'ts' && (choice.player === 'mse' || Object.keys(headers).length > 0)
-    const url = (helped && (await this.net.relay?.(choice.url, headers))) || choice.url
-    return { token: channel, player: choice.player, url, headers, othersOpen: options.othersOpen, kind }
+    // The relay keeps private links out of the web engine, sends headers the TV's
+    // player can't, and reads hosts a page may not. HLS playlists stay direct:
+    // their links are relative to the source.
+    const relayed = kind === 'ts' ? await this.net.relay?.(choice.url, headers, 'video/mp2t') : null
+    const status = relayed ? () => fetch(`${relayed}/status`).then((r) => r.text()).then(Number) : undefined
+    return { token: channel, player: choice.player, url: relayed || choice.url, headers, othersOpen: options.othersOpen, kind, status }
   }
 
   /** The player has let go already; give the source a moment to notice. */

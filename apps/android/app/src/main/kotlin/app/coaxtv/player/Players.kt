@@ -111,6 +111,8 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
     private var started = false
     private var startedAt = 0L
     private var startedFrom = 0L
+    private var frames = 0
+    private var stuckFor = 0
 
     init {
         val surface = SurfaceView(context)
@@ -154,8 +156,21 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
 
     private fun send(type: String, vararg data: Pair<String, Any?>) = report(id, type, JSONObject(data.toMap()).toString())
 
+    /** Decoders can hang: data keeps coming, but no picture. Seconds in a row. */
+    private fun watch(): Int {
+        val counters = player.videoDecoderCounters
+        counters?.ensureUpdated()
+        val shown = counters?.let { it.renderedOutputBufferCount + it.skippedOutputBufferCount + it.droppedBufferCount } ?: 0
+        val waiting = player.playWhenReady && player.playbackState == Player.STATE_BUFFERING && player.totalBufferedDuration > 4000
+        val frozen = player.isPlaying && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) && shown == frames
+        frames = shown
+        stuckFor = if (waiting || frozen) stuckFor + 1 else 0
+        return stuckFor
+    }
+
     private val tick = object : Runnable {
         override fun run() {
+            if (watch() >= 10) return send("failed", "kind" to "server", "message" to "The picture stopped.")
             val live = if (hls) player.currentLiveOffset.takeIf { it != C.TIME_UNSET && player.duration != C.TIME_UNSET }?.let { player.duration - player.currentPosition } ?: 0
             else SystemClock.elapsedRealtime() - startedAt - (player.currentPosition - startedFrom)
             send(

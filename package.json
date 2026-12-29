@@ -14,7 +14,7 @@
     "test:core": "cargo test -p coax-core",
     "mock": "node tools/mock-provider/server.mjs",
     "desktop:dev": "node tools/fetch-ffmpeg.mjs && tauri dev",
-    "desktop:build": "node tools/fetch-ffmpeg.mjs && tauri build",
+    "desktop:build": "node tools/build-windows.mjs",
     "android:build": "npm run ui:android && node tools/android.mjs assembleRelease",
     "webos:build": "node tools/build-webos.mjs",
     "licenses": "node tools/licenses.mjs",

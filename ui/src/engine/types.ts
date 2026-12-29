@@ -138,6 +138,8 @@ export interface OpenedStream {
   player: 'native' | 'mse'
   othersOpen: boolean
   headers?: Record<string, string>
+  /** What the source answered, for players that only say that they failed. */
+  status?(): Promise<number>
   /** Shown in the player when the stream had to be converted. */
   converted?: string
 }
