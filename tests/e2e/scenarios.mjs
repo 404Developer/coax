@@ -1,7 +1,8 @@
 // Each scenario gets a fresh app and a fresh provider.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { sleep, until } from './cdp.mjs'
+import { TARGETS } from './targets.mjs'
 import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, openChannel, openSearch, pointAt, press, text, video, walls } from './steps.mjs'
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
@@ -727,6 +728,64 @@ export const scenarios = {
     await until('the pin', () => page.eval(`${pin}.innerText.trim() === 'Pinned'`))
     await sleep(700)
     assert.equal(await page.eval(`document.activeElement === ${pin}`), true, 'still on the button that was pressed')
+  },
+
+  async 'pairing a TV with the computer'({ page, mock, shot, note, kind, app }) {
+    if (kind !== 'windows' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
+    if (!existsSync(process.env.COAX_EXE ?? 'target/release/coax.exe')) return note('needs the Windows app: npm run desktop:build')
+    // The other half is just as real, and they find each other over the network.
+    const onPc = kind === 'windows'
+    const other = await TARGETS[onPc ? 'webos' : 'windows'](mock, { pairPort: app.pairPort })
+    const otherPage = await other.open()
+    const [pc, tv] = onPc ? [page, otherPage] : [otherPage, page]
+    const code = () => until('a code on the TV', async () => (await text(tv, '.pair__code')).replace(/\D/g, ''))
+    const type = (digits) => fill(pc, 'Code shown on LG TV', digits)
+    try {
+      await firstRun(pc)
+      await addHarbour(pc, mock)
+      await firstRun(tv)
+      await press(pc, 'Settings', '.header')
+      const started = Date.now()
+      await press(pc, 'Pair a TV', '.settings')
+      const first = await code()
+      note(`the code was on the TV ${Date.now() - started} ms after the click`)
+      await shot('code')
+      await type(first === '111111' ? '222222' : '111111')
+      await until('a new code', async () => (await code()) !== first)
+      await until('the reason on the computer', async () => /isn't the code/.test(await text(pc, '.settings')))
+      await type(await code())
+      await until('the computer to say so', async () => /Harbour TV is on LG TV now/.test(await text(pc, '.settings')))
+      // Nothing was pressed on the TV, and it goes on to Home by itself.
+      await until('Home on the TV', () => has(tv, '.home .card'), 30000)
+      assert.equal(await has(tv, '.pair'), false)
+      await press(tv, 'Settings', '.header')
+      await until('the same source on the TV', async () => /Harbour TV[\s\S]*15 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(tv, '.source')), 20000)
+      assert.doesNotMatch(await tv.eval('document.body.innerHTML'), new RegExp(KEY), 'links stay masked on the TV')
+
+      // Again, but the viewer declines with the remote, and then changes their mind.
+      await press(pc, 'Done', '.settings')
+      await press(pc, 'Pair a TV', '.settings')
+      await code()
+      await tv.key('Escape')
+      await until('the code to go', async () => !(await has(tv, '.pair')))
+      assert.equal(await has(tv, '.source'), true, 'Back did nothing else')
+      await until('the computer to notice', async () => /stopped on the TV/.test(await text(pc, '.settings')))
+      await until('the TV in the list', () => pc.eval(`(() => { const tv = document.querySelector('.settings .line'); if (tv) tv.click(); return !!tv })()`))
+      await type(await code())
+      await until('nothing new', async () => /already has everything/.test(await text(tv, '.toast')))
+      assert.equal(await count(tv, '.source'), 1, 'pairing twice adds nothing twice')
+
+      // Closing the panel on the computer clears the TV's screen.
+      await press(pc, 'Done', '.settings')
+      await press(pc, 'Pair a TV', '.settings')
+      await code()
+      await press(pc, 'Cancel', '.settings')
+      await until('the code to go', async () => !(await has(tv, '.pair')))
+      for (const line of otherPage.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
+    } finally {
+      await other.shut(otherPage).catch(() => {})
+      other.clean()
+    }
   },
 
   async 'a very large playlist'({ page, mock, note }) {

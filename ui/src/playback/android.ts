@@ -16,6 +16,9 @@ export interface NativeBridge {
   live(id: number): void
   select(id: number, kind: string, track: string | null): void
   close(id: number): void
+  pairing(on: boolean): void
+  pairSend(caller: number, line: string): void
+  pairClose(caller: number): void
   exit(): void
 }
 

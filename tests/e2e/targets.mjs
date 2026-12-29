@@ -82,16 +82,19 @@ async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.fin
   return { open, shut, files: () => everyFile(profile), clean: () => { server?.close(); wipe(profile) } }
 }
 
-async function inWindows() {
+async function inWindows({ pairPort } = {}) {
+  // A port of their own keeps tests away from each other and from real TVs.
+  pairPort ??= await freePort()
   const exe = resolve(process.env.COAX_EXE ?? 'target/release/coax.exe')
   const data = mkdtempSync(join(tmpdir(), 'coax-e2e-'))
   let child
   return {
+    pairPort,
     async open() {
       const port = await freePort()
       child = spawn(exe, [], {
         stdio: 'ignore',
-        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio` },
+        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), COAX_PAIR_PORT: String(pairPort), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio` },
       })
       const page = await attach(port, (t) => t.url.includes('tauri.localhost'))
       // Tests hold a fixed layout whatever the screen scaling.
@@ -116,13 +119,14 @@ async function inWindows() {
  * The packaged files, opened from disk as a TV does, in a given engine. The
  * real relay service runs in this process behind a stand-in for LG's bridge.
  */
-async function asWebos(exe, codecs) {
-  const { server, key } = createRequire(import.meta.url)('../../apps/webos/service/relay.js')()
+async function asWebos(exe, codecs, { pairPort } = {}) {
+  pairPort ??= await freePort()
+  const { server, key } = createRequire(import.meta.url)('../../apps/webos/service/relay.js')(pairPort)
   await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
   const before = `window.PalmServiceBridge = function () { this.call = () => setTimeout(() => this.onservicecallback(JSON.stringify({ returnValue: true, port: ${server.address().port}, key: '${key}' })), 30) }`
   const app = await inBrowser('webos', { exe, file: true, before, codecs, args: codecs ? [] : ['--no-sandbox', '--disable-gpu'] })
   const hide = (page, hidden) => page.eval(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange')) })()`)
-  return { ...app, decoders: 1, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
+  return { ...app, pairPort, decoders: 1, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
 }
 
 // ---- Android TV --------------------------------------------------------------
@@ -225,11 +229,11 @@ async function onAndroid() {
 }
 
 export const TARGETS = {
-  webos: () => asWebos(),
+  webos: (_, options) => asWebos(undefined, undefined, options),
   webos5: () => asWebos(process.env.CHROMIUM_68, false),
   webos6: () => asWebos(process.env.CHROMIUM_79, false),
   android: onAndroid,
   web: () => inBrowser('web'),
   webtv: () => inBrowser('web', { query: '?tv' }),
-  windows: inWindows,
+  windows: (_, options) => inWindows(options),
 }

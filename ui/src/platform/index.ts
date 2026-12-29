@@ -2,6 +2,7 @@ import type { Engine } from '../engine/types'
 import type { Backend } from '../playback/manager'
 import type { Classify } from '../playback/mse'
 import type { Net } from '../engine/wasm'
+import type { CallerLine, TvFinder } from '../pair'
 
 export interface Platform {
   name: typeof __PLATFORM__
@@ -10,6 +11,10 @@ export interface Platform {
   /** Remote-first devices start in key mode and hide pointer-only affordances. */
   tv: boolean
   exit(): void
+  /** On a computer: finds TVs to copy sources to. */
+  finder?: TvFinder
+  /** On a TV: computers that want to do that. */
+  callers?: CallerLine
   fullscreen?: { toggle(): Promise<void>; leave(): Promise<boolean> }
 }
 
@@ -22,8 +27,8 @@ function strip(headers: Record<string, string>) {
 }
 
 async function desktop(): Promise<Platform> {
-  const [{ TauriEngine }, { MseBackend }, { getCurrentWindow }] = await Promise.all([
-    import('../engine/tauri'), import('../playback/mse'), import('@tauri-apps/api/window'),
+  const [{ TauriEngine }, { MseBackend }, { tvFinder }, { getCurrentWindow }] = await Promise.all([
+    import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'),
   ])
   const win = getCurrentWindow()
   return {
@@ -32,6 +37,7 @@ async function desktop(): Promise<Platform> {
     engine: new TauriEngine(),
     backend: (classify) => new MseBackend(9, true, classify),
     exit: () => void win.close(),
+    finder: tvFinder(),
     fullscreen: {
       toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
       leave: async () => {
@@ -44,7 +50,7 @@ async function desktop(): Promise<Platform> {
 }
 
 async function android(): Promise<Platform> {
-  const [{ AndroidBackend }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('../engine/wasm')])
+  const [{ AndroidBackend }, { androidCallers }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('./android'), import('../engine/wasm')])
   const native = window.CoaxNative!
   // The shell answers this same-origin path, following redirects and sending
   // the headers a page may not set.
@@ -57,17 +63,19 @@ async function android(): Promise<Platform> {
     engine: new WasmEngine(net, ['native']),
     backend: (classify) => new AndroidBackend(native, classify),
     exit: () => native.exit(),
+    callers: androidCallers(native),
   }
 }
 
 async function webos(): Promise<Platform> {
-  const [{ WebosBackend }, { webosNet, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
+  const [{ WebosBackend }, { webosNet, webosCallers, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
   return {
     name: 'webos',
     tv: true,
     engine: new WasmEngine(webosNet(direct), ['native', 'mse']),
     backend: (classify) => new WebosBackend(classify),
     exit: exitApp,
+    callers: webosCallers(),
   }
 }
 

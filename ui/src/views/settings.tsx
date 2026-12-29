@@ -7,6 +7,7 @@ import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { call, clock, modality, platform, recall, refresh, reload, revision, say, setPrefs, state, work } from '../store'
 import { steady } from '../steady'
+import { PairPanel } from './pair'
 import { SourceForm } from './source-form'
 
 type Section = 'sources' | 'viewing' | 'categories' | 'about'
@@ -42,7 +43,7 @@ export const Settings = () => {
 
 const Sources = () => {
   let root!: HTMLDivElement
-  const [editing, setEditing] = createSignal<SourceState | 'new' | null>(null)
+  const [editing, setEditing] = createSignal<SourceState | 'new' | 'pair' | null>(null)
   const [removing, setRemoving] = createSignal<string | null>(null)
   createEffect(on(editing, () => queueMicrotask(() => focusFirst(root)), { defer: true }))
   onCleanup(onAction((action) => {
@@ -85,17 +86,21 @@ const Sources = () => {
               </div>
             )}
           </For>
-          <Button label="Add source" icon="plus" kind="primary" onPress={() => setEditing('new')} />
+          <div class="buttons" data-nav="row">
+            <Button label="Add source" icon="plus" kind="primary" onPress={() => setEditing('new')} />
+            <Show when={platform.finder && state.providers.some((s) => s.enabled)}><Button label="Pair a TV" icon="tv" onPress={() => setEditing('pair')} /></Show>
+          </div>
+          <Show when={platform.callers}><p class="quiet source__pair">To copy sources from Coax on your computer, open Settings there and choose Pair a TV.</p></Show>
         </>
       }>
         {(target) => (
-          <>
+          <Show when={target() !== 'pair'} fallback={<PairPanel onClose={() => setEditing(null)} />}>
             <h1 class="page__title">{target() === 'new' ? 'Add a source' : `Edit ${(target() as SourceState).name}`}</h1>
             <SourceForm
               source={target() === 'new' ? undefined : (target() as SourceState)} onCancel={() => setEditing(null)}
               onSaved={(id, changed) => { setEditing(null); if (changed.playlist || changed.guide) update(id, changed) }}
             />
-          </>
+          </Show>
         )}
       </Show>
     </div>

@@ -7,6 +7,7 @@
 use coax_core::catalog::Catalog;
 use coax_core::epg::{EpgParser, Limits};
 use coax_core::m3u::PlaylistParser;
+use coax_core::pair::{self, Offer};
 use coax_core::{snapshot, Core};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -16,6 +17,8 @@ struct State {
     core: Core,
     playlist: Option<PlaylistParser>,
     guide: Option<EpgParser>,
+    /// The code on screen while a computer is pairing.
+    offer: Option<Offer>,
 }
 
 thread_local!(static STATE: RefCell<State> = RefCell::default());
@@ -66,7 +69,7 @@ pub unsafe extern "C" fn cx_call(ptr: *const u8, len: usize) -> *mut u8 {
     let text = |key: &str| params[key].as_str().unwrap_or("").to_string();
     let count = |key: &str| params[key].as_i64().unwrap_or(0);
     STATE.with_borrow_mut(|state| {
-        let State { core, playlist, guide } = state;
+        let State { core, playlist, guide, offer } = state;
         json_reply(match request["method"].as_str().unwrap_or("") {
             "host.load" => core.load_config(&text("config")).map(|_| Value::Null),
             "host.save" => Ok(if core.take_dirty() { core.save_config().into() } else { Value::Null }),
@@ -106,6 +109,26 @@ pub unsafe extern "C" fn cx_call(ptr: *const u8, len: usize) -> *mut u8 {
                     Ok(Value::Null)
                 }
                 None => Err("No guide is loading.".into()),
+            },
+            "pair.offer" => match pair::unhex(&text("random")).and_then(|r| r.try_into().ok()) {
+                Some(random) => {
+                    let made = offer.insert(Offer::new(&random));
+                    Ok(json!({ "code": made.code, "message": made.message }))
+                }
+                None => Err("Pairing needs random numbers.".into()),
+            },
+            // Null when the computer was given another code.
+            "pair.accept" => match offer.take().map(|o| o.open(&text("message"), &text("sealed"))) {
+                Some(Some((data, reply))) => Ok(match core.receive(&data, now) {
+                    Ok(sources) => {
+                        let names: Vec<&Value> = sources.as_array().into_iter().flatten().map(|s| &s["name"]).collect();
+                        let reply = reply.seal(json!({ "sources": names }).to_string().as_bytes());
+                        json!({ "sources": sources, "reply": reply })
+                    }
+                    Err(error) => json!({ "sources": [], "reply": reply.seal(json!({ "error": error }).to_string().as_bytes()) }),
+                }),
+                Some(None) => Ok(Value::Null),
+                None => Err("No code is on screen.".into()),
             },
             method => core.call(method, params, now),
         })

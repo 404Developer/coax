@@ -2,12 +2,14 @@
 
 mod ffmpeg;
 mod host;
+mod pair;
 mod proxy;
 mod refresh;
 mod vault;
 
 use coax_core::failure::Kind;
 use host::{channels_file, guide_file, lock, Failure, Host};
+use pair::Pairing;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,8 +20,9 @@ type Shared<'a> = State<'a, Arc<Host>>;
 
 /// The interface has (re)loaded: nothing from before is still being watched.
 #[tauri::command]
-async fn ready(host: Shared<'_>) -> Result<(), ()> {
+async fn ready(host: Shared<'_>, pairing: State<'_, Arc<Pairing>>) -> Result<(), ()> {
     proxy::close_all(&host).await;
+    pairing.stop();
     Ok(())
 }
 
@@ -70,6 +73,26 @@ async fn close_stream(host: Shared<'_>, token: String) -> Result<(), ()> {
     Ok(())
 }
 
+#[tauri::command]
+async fn pair_search(app: AppHandle, pairing: State<'_, Arc<Pairing>>) -> Result<(), String> {
+    pairing.search(app).await
+}
+
+#[tauri::command]
+async fn pair_connect(app: AppHandle, host: Shared<'_>, pairing: State<'_, Arc<Pairing>>, id: String) -> Result<(), String> {
+    pairing.connect(app, host.inner().clone(), id).await
+}
+
+#[tauri::command]
+async fn pair_send(pairing: State<'_, Arc<Pairing>>, code: String) -> Result<Vec<String>, pair::Problem> {
+    pairing.send(code).await
+}
+
+#[tauri::command]
+fn pair_stop(pairing: State<'_, Arc<Pairing>>) {
+    pairing.stop();
+}
+
 fn main() {
     // Tests point this at a throwaway folder, beside a running Coax.
     let data = std::env::var_os("COAX_DATA_DIR").map(PathBuf::from);
@@ -94,13 +117,16 @@ fn main() {
             }
             let host = Arc::new(Host::new(&dir, ffmpeg, ports)?);
             app.manage(host.clone());
+            app.manage(Arc::new(Pairing::default()));
             for listener in listeners {
                 let router = proxy::router(host.clone());
                 tauri::async_runtime::spawn(async move { axum::serve(listener, router).await });
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![ready, call, refresh, open_stream, cancel_open, close_stream])
+        .invoke_handler(tauri::generate_handler![
+            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop
+        ])
         .run(tauri::generate_context!())
         .expect("Coax could not start");
 }

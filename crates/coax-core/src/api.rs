@@ -228,6 +228,47 @@ impl Core {
         })
     }
 
+    /// Every source in use with its private links, for a TV being paired.
+    pub fn share(&self) -> Vec<u8> {
+        let sources: Vec<&Provider> = self.config.providers.iter().filter(|p| p.enabled).collect();
+        json!({ "sources": sources }).to_string().into_bytes()
+    }
+
+    /// Takes over what [`Core::share`] made on another device. Sources keep
+    /// their ids, so pairing again updates them. Anything else here stays.
+    pub fn receive(&mut self, data: &[u8], now: u32) -> Reply {
+        let shared: Value = serde_json::from_slice(data).map_err(|_| "The sources could not be read.".to_string())?;
+        let (mut saved, mut problem) = (Vec::new(), None);
+        for source in shared["sources"].as_array().into_iter().flatten().take(50) {
+            let mut source = source.clone();
+            let id = source["id"].as_str().unwrap_or("");
+            // Ids name stored data and are part of channel and category ids.
+            let usable = id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric());
+            let known = self.config.providers.iter().any(|p| usable && p.id == id);
+            // The same playlist may have been typed in here before.
+            let twin = self.config.providers.iter().find(|p| {
+                source["adapter"] == p.adapter.as_str() && serde_json::to_value(&p.settings).is_ok_and(|s| s == source["settings"])
+            });
+            if let (false, Some(twin)) = (known, twin) {
+                source["id"] = twin.id.clone().into();
+            } else if !usable {
+                source["id"] = "".into();
+            }
+            match self.save_source(&json!({ "source": source }), now) {
+                Ok(mut done) => {
+                    let name = self.provider(done["id"].as_str().unwrap_or(""))?.name.clone();
+                    done["name"] = name.into();
+                    saved.push(done);
+                }
+                Err(error) => problem = Some(error),
+            }
+        }
+        match problem {
+            Some(error) if saved.is_empty() => Err(error),
+            _ => Ok(saved.into()),
+        }
+    }
+
     pub fn redact(&self, text: &str) -> String {
         let mut secrets = Vec::new();
         for provider in &self.config.providers {

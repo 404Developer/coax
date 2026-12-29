@@ -72,6 +72,32 @@ snap menu that appears over the system's own maximise button isn't available; Wi
   the exception: the TV loads those directly and may keep their links in the app's own cache.
 - Many providers use plain `http`. Coax plays such links, but anyone on the network path can read them.
 
+## Pairing
+
+The computer copies its sources to a TV on the same network.
+
+1. The computer broadcasts `coax-pair-1` to UDP port 26290 once a second while the panel is open.
+2. A TV with Coax on screen answers with its name and a TCP port. The computer connects to it.
+3. The TV shows a six-digit code, the viewer types it on the computer, and the sources are sent.
+
+The computer always makes the connection. Windows blocks programs that wait for one unless an
+administrator allows them, but lets answers to a broadcast in for a few seconds.
+
+The code is never sent. Both sides turn it into a key with SPAKE2 (`crates/coax-core/src/pair.rs`), and
+the sources travel under AES-256-GCM. So:
+
+- Someone who records the network traffic can't read the links, or work out the code afterwards.
+- Someone posing as the TV, or as the computer, gets one guess in a million per code. After five wrong
+  codes the TV refuses to pair for ten minutes.
+- Anyone on the network can make the code appear on a TV that has Coax open. Without seeing the screen
+  they get no further.
+
+The shells carry lines of text and know nothing else: `Pairing.kt` on Android, `pair.js` in the webOS
+service. `PairDesk` in `ui/src/pair.ts` holds the TV's side of the conversation for both. The messages
+are listed in `apps/desktop/src/pair.rs`. TVs listen only while Coax is on screen.
+
+Sources keep their ids, so pairing again updates them. Sources that are turned off aren't sent.
+
 ## Adding a kind of source
 
 A source is one `impl SourceAdapter` in `crates/coax-core/src/adapter.rs`, plus one line in `all()`.

@@ -10,5 +10,9 @@ serde.workspace = true
 serde_json.workspace = true
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 memchr = "2"
+# Pairing. Hosts supply the random numbers, so nothing here needs the system's.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes"] }
+rand_core = { version = "0.6", default-features = false }
+spake2 = { version = "0.4", default-features = false }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rustc-hash = "2"

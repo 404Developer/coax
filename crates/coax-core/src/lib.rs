@@ -15,6 +15,7 @@ pub mod inflate;
 pub mod m3u;
 pub mod matcher;
 pub mod names;
+pub mod pair;
 pub mod redact;
 pub mod snapshot;
 pub mod tsprobe;

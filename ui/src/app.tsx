@@ -1,11 +1,12 @@
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { Loop } from './components/brand'
 import { Header, mouseBack } from './components/header'
+import { PairPrompt } from './components/pairing'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import {
-  back, background, details, dropPreview, go, main, modality, openGuide, openPlayer, picking, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
+  arrival, back, background, details, dropPreview, go, loadArrived, main, modality, openGuide, openPlayer, pairCode, picking, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -83,6 +84,8 @@ export const App = () => {
     // A page that has just opened finds its own place.
     else if (page === before[1]) queueMicrotask(resume)
   }))
+  // On first run the welcome screen takes it from here.
+  createEffect(on(arrival, (got) => { if (!got) return; setIntro(false); if (!setup()) loadArrived(got) }, { defer: true }))
   // New data can take away the very item the viewer was on.
   createEffect(on(revision, () => setTimeout(() => {
     if (modality() === 'keys' && !setup() && !theatre() && !details() && !picking() && !editing()) resume()
@@ -166,6 +169,7 @@ export const App = () => {
           </div>
         </div>
       </Show>
+      <Show when={pairCode()}>{(code) => <PairPrompt code={code()} />}</Show>
       <Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>
     </>
   )

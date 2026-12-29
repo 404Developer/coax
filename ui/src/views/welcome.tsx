@@ -1,9 +1,9 @@
-import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
 import { Button, Loop, Wordmark } from '../components/brand'
 import { count } from '../format'
 import { focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { go, platform, refresh, work } from '../store'
+import { arrival, go, platform, refresh, work } from '../store'
 import { SourceForm } from './source-form'
 
 /** The brand film. Any key or click skips it. */
@@ -27,34 +27,51 @@ export const Welcome = (props: { onDone: () => void }) => {
   const [error, setError] = createSignal('')
   onMount(() => focusFirst(root))
   const progress = () => (id() ? work[id()!] : null)
-  const load = async (source: string) => {
-    setId(source)
+  let left = false
+  onCleanup(() => { left = true })
+  /** Home opens with the first source that works; the rest follow behind it. */
+  const load = async (sources: string[]) => {
     setError('')
-    try {
-      await refresh(source)
+    let problem: unknown
+    for (let i = 0; i < sources.length; i++) {
+      setId(sources[i])
+      try {
+        await refresh(sources[i])
+      } catch (error) {
+        problem ??= error
+        continue
+      }
+      for (const other of sources.slice(i + 1)) void refresh(other).catch(() => {})
+      // Already watching: don't pull the viewer back to Home.
+      if (left) return
       props.onDone()
       go('home')
-    } catch (problem) {
-      setError(typeof problem === 'string' ? problem : (problem as Error).message)
-      queueMicrotask(() => focusFirst(root))
+      return
     }
+    setId(sources[0])
+    setError(typeof problem === 'string' ? problem : (problem as Error).message)
+    queueMicrotask(() => focusFirst(root))
   }
+  createEffect(on(arrival, (got) => { if (got) void load(got.sources.map((s) => s.id)) }))
   return (
     <div class="welcome" data-scope ref={root}>
       <div class="welcome__side">
         <Wordmark class="welcome__wordmark" />
         <h1>Bring your own channels.</h1>
         <p>Coax turns the playlist and guide you already have into live TV that’s easy to browse. Add as many sources as you like.</p>
+        <Show when={platform.callers}>
+          <p class="welcome__pair"><b>Coax on your computer too?</b> Skip the typing: open Settings there and choose Pair a TV.</p>
+        </Show>
       </div>
       <div class="welcome__main" data-scroll="y">
-        <Show when={id()} fallback={<SourceForm brief onSaved={(saved) => void load(saved)} />}>
+        <Show when={id()} fallback={<SourceForm brief onSaved={(saved) => void load([saved])} />}>
           <div class="welcome__work">
             <Show when={!error()} fallback={
               <>
                 <h2>That didn’t load</h2>
                 <p>{error()}</p>
                 <div class="buttons" data-nav="row">
-                  <Button label="Try again" kind="primary" default onPress={() => void load(id()!)} />
+                  <Button label="Try again" kind="primary" default onPress={() => void load(arrival()?.sources.map((s) => s.id) ?? [id()!])} />
                   <Button label="Open settings" onPress={() => { props.onDone(); go('settings') }} />
                 </div>
               </>

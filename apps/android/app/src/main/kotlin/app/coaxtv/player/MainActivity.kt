@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.pm.ApplicationInfo
 import android.graphics.Color
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -24,6 +27,8 @@ import androidx.webkit.WebViewAssetLoader
 class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var players: Players
+    private lateinit var pairing: Pairing
+    private lateinit var hearing: WifiManager.MulticastLock
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(state: Bundle?) {
@@ -36,6 +41,11 @@ class MainActivity : Activity() {
         players = Players(root, web) { id, type, data ->
             web.evaluateJavascript("window.coaxPlayerEvent && coaxPlayerEvent($id, '$type', ${org.json.JSONObject.quote(data)})", null)
         }
+        val name = Settings.Global.getString(contentResolver, "device_name") ?: Build.MODEL
+        pairing = Pairing(name) { caller, type, line ->
+            runOnUiThread { web.evaluateJavascript("window.coaxPairEvent && coaxPairEvent($caller, '$type', ${org.json.JSONObject.quote(line)})", null) }
+        }
+        hearing = applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("coax-pairing").apply { setReferenceCounted(false) }
         web.setBackgroundColor(Color.TRANSPARENT)
         web.isVerticalScrollBarEnabled = false
         web.isHorizontalScrollBarEnabled = false
@@ -56,7 +66,7 @@ class MainActivity : Activity() {
             minimumLogicalFontSize = 1
         }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
-        web.addJavascriptInterface(Bridge(this, players), "CoaxNative")
+        web.addJavascriptInterface(Bridge(this, players, pairing), "CoaxNative")
 
         val assets = WebViewAssetLoader.AssetsPathHandler(this)
         web.webViewClient = object : WebViewClient() {
@@ -93,6 +103,17 @@ class MainActivity : Activity() {
         return true
     }
 
+    /** The page asks for this while it is on screen. */
+    fun listen(on: Boolean) {
+        if (on && !isDestroyed) {
+            hearing.acquire()
+            pairing.start()
+        } else {
+            pairing.stop()
+            if (hearing.isHeld) hearing.release()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         web.onResume()
@@ -102,6 +123,7 @@ class MainActivity : Activity() {
     /** Leaving the app gives the account's connections back at once. */
     override fun onStop() {
         players.closeAll()
+        listen(false)
         web.visibility = View.INVISIBLE
         web.onPause()
         super.onStop()
@@ -109,6 +131,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         players.closeAll()
+        listen(false)
         web.destroy()
         super.onDestroy()
     }

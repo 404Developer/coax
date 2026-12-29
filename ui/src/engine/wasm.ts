@@ -123,7 +123,16 @@ export class WasmEngine implements Engine {
     if (broken) throw broken
   }
 
-  async refresh(id: string, what: { playlist: boolean; guide: boolean }, on: (p: Progress) => void) {
+  /** One source at a time: the core holds a single open playlist and guide. */
+  refresh(id: string, what: { playlist: boolean; guide: boolean }, on: (p: Progress) => void) {
+    const done = this.loading.then(() => this.load(id, what, on))
+    this.loading = done.catch(() => {})
+    return done
+  }
+
+  private loading: Promise<void> = Promise.resolve()
+
+  private async load(id: string, what: { playlist: boolean; guide: boolean }, on: (p: Progress) => void) {
     const save = async (kind: 0 | 1) => this.vault.write(`${id}/${kind}`, await this.send<ArrayBuffer>({ op: 'export', kind, id }))
     const failed = async (guide: boolean, error: unknown) => {
       await this.core('host.failed', { id, guide, error: (error as Error).message })

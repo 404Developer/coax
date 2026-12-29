@@ -5,8 +5,9 @@ const http = require('http')
 const https = require('https')
 const crypto = require('crypto')
 const { URL } = require('url')
+const pairing = require('./pair')
 
-function relay() {
+function relay(pairPort) {
   // Only a page that was told the key can use the relay.
   const key = crypto.randomBytes(16).toString('hex')
 
@@ -45,7 +46,7 @@ function relay() {
   const links = new Map()
   const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' }
 
-  function register(ask, answer) {
+  function read(ask, answer, use) {
     let body = ''
     ask.setEncoding('utf8')
     ask.on('data', (part) => {
@@ -53,18 +54,52 @@ function relay() {
       if (body.length > 65536) ask.destroy()
     })
     ask.on('end', () => {
-      let link
+      let data
       try {
-        link = JSON.parse(body)
+        data = JSON.parse(body)
       } catch (error) {
         answer.writeHead(400, cors)
         return answer.end()
       }
+      use(data)
+    })
+  }
+
+  function register(ask, answer) {
+    read(ask, answer, (link) => {
       const id = crypto.randomBytes(16).toString('hex')
       links.set(id, { url: String(link.url || ''), headers: link.headers || {}, type: link.type || 'application/octet-stream', status: 0 })
       if (links.size > 40) links.delete(links.keys().next().value)
       answer.writeHead(200, cors)
       answer.end(id)
+    })
+  }
+
+  // The page listens to one stream of events, and pairing lasts as long as it does.
+  let page = null
+  const pair = pairing((event) => page && page.write(`data: ${JSON.stringify(event)}\n\n`), pairPort)
+
+  function pairEvents(ask, answer) {
+    if (page) page.end()
+    page = answer
+    // Node drops connections that are quiet for two minutes.
+    ask.socket.setTimeout(0)
+    answer.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream' }, cors))
+    answer.write(':\n\n')
+    pair.start()
+    answer.on('close', () => {
+      if (page !== answer) return
+      page = null
+      pair.stop()
+    })
+  }
+
+  function pairSay(ask, answer) {
+    read(ask, answer, (say) => {
+      if (say.line) pair.send(say.id, String(say.line))
+      if (say.close) pair.close(say.id)
+      answer.writeHead(200, cors)
+      answer.end()
     })
   }
 
@@ -75,6 +110,7 @@ function relay() {
       answer.end()
     }
     if (parts[1] !== key) return refuse(404)
+    if (parts[2] === 'pair') return ask.method === 'POST' ? pairSay(ask, answer) : pairEvents(ask, answer)
     if (ask.method === 'POST') return register(ask, answer)
     const link = links.get(parts[2])
     if (!link) return refuse(404)

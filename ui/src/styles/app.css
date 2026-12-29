@@ -344,6 +344,9 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .source__facts { margin-top: 1.2rem; }
 .source__facts small { display: block; color: var(--dim); font-size: 1.9rem; margin-top: .4rem; }
 .source .form__error { margin-top: 1rem; }
+.source__pair { margin-top: 2.4rem; }
+.finding { display: flex; align-items: center; padding: 1rem 0; }
+.finding .loop { width: 7rem; height: 7rem; margin-right: 2.6rem; }
 .bar { display: block; position: relative; height: .6rem; margin-top: 1.4rem; border-radius: 1rem; background: rgba(244, 237, 228, .14); overflow: hidden; }
 .bar::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: inherit; background: var(--copper); animation: bar 1.4s ease-in-out infinite alternate; }
 @keyframes bar { from { transform: translateX(0); } to { transform: translateX(233%); } }
@@ -366,6 +369,8 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .welcome__wordmark { height: 9rem; align-self: flex-start; margin-bottom: 6rem; }
 .welcome__side h1 { font-size: 6.4rem; margin-bottom: 2.4rem; }
 .welcome__side p { font-size: 2.5rem; color: var(--quiet); max-width: 52rem; }
+.welcome__side .welcome__pair { font-size: 2.2rem; margin-top: 4rem; }
+.welcome__pair b { color: var(--cream); font-weight: 600; }
 .welcome__main { flex: 1; overflow-y: auto; background: var(--raised); padding: 9rem 9rem 9rem 7rem; }
 .welcome__work { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .welcome__work h2 { font-size: 4rem; margin-bottom: 1rem; }
@@ -378,9 +383,16 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 
 .veil { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; left: 0; background: rgba(11, 10, 9, .72); display: flex; align-items: center; justify-content: center; }
 .veil--left { justify-content: flex-start; }
+/* Above the intro, which may be playing when a computer calls. */
+.veil--top { z-index: 92; }
 .drawer { width: 56rem; height: 100%; overflow-y: auto; background: var(--raised); padding: 6rem 4rem; }
 .ask { background: var(--raised); border-radius: 2.4rem; padding: 5rem 6rem; max-width: 80rem; }
 .ask h2 { font-size: 3.8rem; margin-bottom: 1rem; }
+.pair { text-align: center; }
+.pair__code { font-size: 14rem; font-weight: 700; line-height: 1; margin: 5rem 0 4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pair__code span { display: inline-block; width: 4rem; }
+.pair .buttons { justify-content: center; margin-right: 0; }
+.pair .buttons > * { margin-right: 0; }
 .sheet { position: relative; width: 118rem; height: 92rem; background: var(--raised); border-radius: 2.4rem; overflow: hidden; }
 .sheet__art { bottom: auto; height: 46rem; }
 .sheet__art::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(0deg, var(--raised), rgba(30, 27, 23, .1) 75%); }

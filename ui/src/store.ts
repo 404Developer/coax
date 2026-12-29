@@ -2,10 +2,13 @@ import { batch, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { now, type AppState, type Channel, type Prefs, type Progress, type Programme, type Source } from './engine/types'
 import { follow, retrace, type Place } from './nav/trail'
+import type { CallerLine } from './pair'
 import type { Platform } from './platform'
 import { ConnectionLedger } from './playback/ledger'
 import { PlaybackManager, type Layout, type MainState, type PreviewState, type TileState } from './playback/manager'
 import { StreamFailure } from './engine/types'
+import { listed } from './format'
+import { PairDesk, type Arrival, type Code } from './pair'
 
 export type ViewName = 'home' | 'guide' | 'channels' | 'search' | 'saved' | 'settings'
 export interface Details { channel: Channel; programme?: Programme }
@@ -75,6 +78,7 @@ export async function start(loaded: Platform) {
   }
   player.onchange()
   await reload()
+  if (loaded.callers) answerCallers(loaded.callers)
   setInterval(() => setClock(now()), 5000)
   setInterval(() => void refreshStale(), 60_000)
 }
@@ -157,6 +161,30 @@ export async function toggleFavourite(channel: Channel) {
   if (open?.channel.id === channel.id) setDetails({ ...open, channel: { ...open.channel, favourite: added } })
   if (playing()?.id === channel.id) setPlaying({ ...playing()!, favourite: added })
   await reload()
+}
+
+// ---- pairing with a computer -------------------------------------------------
+
+/** On a TV: the code to show while a computer is pairing. */
+export const [pairCode, setPairCode] = createSignal<Code | null>(null)
+/** Sources a computer has just sent. */
+export const [arrival, setArrival] = createSignal<{ sources: Arrival[]; computer: string } | null>(null)
+let desk: PairDesk | undefined
+export const dismissPairing = () => desk?.dismiss()
+
+function answerCallers(line: CallerLine) {
+  const own = desk = new PairDesk(line, call)
+  own.oncode = setPairCode
+  own.onarrival = (sources, computer) => void reload().then(() => setArrival({ sources, computer }))
+  own.start()
+  document.addEventListener('visibilitychange', () => (document.hidden ? own.stop() : own.start()))
+}
+
+/** Loads what is new about them while the viewer carries on. */
+export function loadArrived({ sources, computer }: { sources: Arrival[]; computer: string }) {
+  const changed = sources.filter((s) => s.playlistChanged || s.guideChanged)
+  say(changed.length ? `Got ${listed(changed.map((s) => s.name))} from ${computer}. Channels are loading.` : `This TV already has everything from ${computer}.`)
+  for (const s of changed) void refresh(s.id, { playlist: s.playlistChanged, guide: s.guideChanged }).catch(() => {})
 }
 
 // ---- playback --------------------------------------------------------------

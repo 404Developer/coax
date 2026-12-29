@@ -14,6 +14,7 @@ links, and it isn't tied to any provider.
 - **Connection limits per source**, so previews never use up the streams your plan allows
 - **Search** across channels and the next 24 hours of programmes
 - **Several sources at once**, each with its own guide links, refresh times and limits
+- **Pair a TV** to copy your sources from the computer, with no typing on the remote
 
 ![Multiview, with eight channels playing and a ring around the one you hear](docs/images/multiview.jpg)
 
@@ -74,6 +75,16 @@ connections, paste both links and set the limit to 2.
 
 Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
 logs and error messages. [How that works](docs/architecture.md#private-links).
+
+### Copy sources to a TV
+
+1. Open Coax on the TV. Any screen will do.
+2. On the computer, open **Settings > Sources** and choose **Pair a TV**.
+3. The TV shows a six-digit code. Type it on the computer.
+
+The TV then loads the channels by itself. Both need to be on the same network, and to run versions of
+Coax that have pairing. Later changes aren't sent by themselves: pair again and the TV's copy is
+updated. Sources you added on the TV stay. [How links are protected on the way](docs/architecture.md#pairing).
 
 ## Watch several channels at once
 

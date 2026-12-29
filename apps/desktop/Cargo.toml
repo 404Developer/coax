@@ -15,15 +15,16 @@ serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "sync", "time", "io-util"] }
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["codec"] }
 tokio-stream = "0.1"
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 bytes = "1"
 # Windows' own TLS, so no C toolchain is needed and system certificates apply.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "system-proxy"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 aes-gcm = { version = "0.10", features = ["aes"] }
 getrandom = "0.4"
+if-addrs = "0.16"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

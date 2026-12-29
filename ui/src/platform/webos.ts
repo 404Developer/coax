@@ -1,4 +1,5 @@
 import type { Net } from '../engine/wasm'
+import type { CallerEvent, CallerLine } from '../pair'
 
 interface LunaRequest { onservicecallback: (message: string) => void; call(uri: string, params: string): void; cancel(): void }
 declare global {
@@ -60,6 +61,35 @@ export function webosNet(direct: Net): Net {
       return address ? fetch(address, { cache: 'no-store' }) : direct.get(url, headers)
     },
     relay: through,
+  }
+}
+
+/** Computers that call this TV, by way of the service's pair.js. */
+export function webosCallers(): CallerLine {
+  let events: EventSource | null = null
+  let wanted = false
+  // One at a time, or a goodbye could overtake the line before it.
+  let last: Promise<unknown> = Promise.resolve()
+  const post = (say: { id: number; line?: string; close?: boolean }) => {
+    last = last.then(async () => fetch(`${await startRelay()}/pair`, { method: 'POST', body: JSON.stringify(say) })).catch(() => {})
+  }
+  return {
+    listen(on) {
+      wanted = true
+      void startRelay().then((base) => {
+        if (!base || !wanted) return
+        events?.close()
+        events = new EventSource(`${base}/pair`)
+        events.onmessage = ({ data }) => on(JSON.parse(data) as CallerEvent)
+      })
+    },
+    rest() {
+      wanted = false
+      events?.close()
+      events = null
+    },
+    send: (id, line) => post({ id, line }),
+    close: (id) => post({ id, close: true }),
   }
 }
 

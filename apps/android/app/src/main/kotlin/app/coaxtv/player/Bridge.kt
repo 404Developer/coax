@@ -1,6 +1,5 @@
 package app.coaxtv.player
 
-import android.app.Activity
 import android.app.ActivityManager
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -8,7 +7,7 @@ import android.os.Build
 import android.webkit.JavascriptInterface
 
 /** What the page can call. Calls arrive on a WebView thread. */
-class Bridge(private val activity: Activity, private val players: Players) {
+class Bridge(private val activity: MainActivity, private val players: Players, private val pairing: Pairing) {
     private fun ui(work: () -> Unit) = activity.runOnUiThread(work)
 
     /**
@@ -58,6 +57,16 @@ class Bridge(private val activity: Activity, private val players: Players) {
 
     @JavascriptInterface
     fun close(id: Int) = ui { players.close(id) }
+
+    /** Whether computers on the network may find this TV. */
+    @JavascriptInterface
+    fun pairing(on: Boolean) = ui { activity.listen(on) }
+
+    @JavascriptInterface
+    fun pairSend(caller: Int, line: String) = pairing.send(caller, line)
+
+    @JavascriptInterface
+    fun pairClose(caller: Int) = pairing.close(caller)
 
     @JavascriptInterface
     fun exit() = ui { activity.finish() }

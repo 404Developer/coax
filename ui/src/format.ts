@@ -45,3 +45,6 @@ export function ago(seconds: number, now: number) {
 
 /** What a card calls the thing that's on. Channels without guide data still say something useful. */
 export const headline = (c: Channel) => c.now?.title ?? c.title
+
+/** "Harbour", "Harbour and Lane", "Harbour, Lane and Quay". */
+export const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
