@@ -121,31 +121,57 @@ GitHub sees the request, as with any download. Nothing about the viewer or their
   the exception: the TV loads those directly and may keep their links in the app's own cache.
 - Many providers use plain `http`. Coax plays such links, but anyone on the network path can read them.
 
+## The PIN
+
+`crates/coax-core/src/lock.rs` keeps the PIN and `api.rs` applies it, so every app and every screen gets
+the same answer. Locks are ids in `Config::locks`: a source's own id, or `source|category`. They sit beside
+the sources, not in them, so saving, sending or receiving a source can't drop one.
+
+- While locked, `locate` finds no locked channel, and the lists, number keys and search skip them. That
+  covers streams and previews too: the core gives no address for a locked channel.
+- A locked source needs the PIN to be edited, turned off or removed. One with only a locked category needs
+  it to show its link, to be removed and to be sent, since adding it again would leave the lock behind.
+- Whether the PIN was given is never saved, so every start is locked. `lockUp` in `ui/src/store.ts` closes
+  it again and stops what is playing of it.
+- Only a salted hash is stored. Four digits can be guessed by anyone who can read the settings, which are
+  encrypted like the links above.
+
 ## Pairing
 
-The computer copies its sources to a TV on the same network.
+A computer copies its sources to a TV or another computer on the same network.
 
-1. The computer broadcasts `coax-pair-1` to UDP port 26290 once a second while the panel is open.
-2. A TV with Coax on screen answers with its name and a TCP port. The computer connects to it.
-3. The TV shows a six-digit code, the viewer types it on the computer, and the sources are sent.
+1. The sender broadcasts `coax-pair-1` to UDP port 26290 once a second while its panel is open.
+2. A TV with Coax on screen answers with its name and a TCP port. The sender connects to it.
+3. The receiver shows a six-digit code, the viewer types it on the sender, and the sources are sent.
 
-The computer always makes the connection. Windows blocks programs that wait for one unless an
-administrator allows them, but lets answers to a broadcast in for a few seconds.
+Windows blocks programs that wait for a connection unless the viewer allows them, but lets answers to a
+broadcast in for a few seconds. So Windows PCs only call out, and between computers it works both ways round:
+
+| Sends | Receives | Who finds whom |
+| --- | --- | --- |
+| Windows or Mac | TV | The sender calls and the TV answers |
+| Windows | Mac | The sender calls and the Mac answers |
+| Mac | Windows | The receiver broadcasts `coax-take-1`, the Mac answers, and the receiver connects and waits to be chosen |
+| Mac | Mac | Both of the above; whichever is first |
+| Windows | Windows | Neither may wait, until the viewer lets the receiver. Windows then asks, and it works like a Mac |
+
+Whoever connects, the conversation is the same. A computer listens only while the viewer has the panel open.
 
 The code is never sent. Both sides turn it into a key with SPAKE2 (`crates/coax-core/src/pair.rs`), and
 the sources travel under AES-256-GCM. So:
 
 - Someone who records the network traffic can't read the links, or work out the code afterwards.
-- Someone posing as the TV, or as the computer, gets one guess in a million per code. After five wrong
-  codes the TV refuses to pair for ten minutes.
+- Someone posing as either side gets one guess in a million per code. After five wrong codes the
+  receiver refuses for ten minutes.
 - Anyone on the network can make the code appear on a TV that has Coax open. Without seeing the screen
   they get no further.
 
-The shells carry lines of text and know nothing else: `Pairing.kt` on Android, `pair.js` in the webOS
-service. `PairDesk` in `ui/src/pair.ts` holds the TV's side of the conversation for both. The messages
-are listed in `apps/desktop/src/pair.rs`. TVs listen only while Coax is on screen.
+The receiving shells carry lines of text and know nothing else: `Pairing.kt` on Android, `pair.js` in the
+webOS service and `receive.rs` on computers. `PairDesk` in `ui/src/pair.ts` holds the receiver's side of
+the conversation for all of them. The messages are listed in `apps/desktop/src/pair.rs`, and
+`near.rs` beside it does the finding. TVs listen only while Coax is on screen.
 
-Sources keep their ids, so pairing again updates them. Sources that are turned off aren't sent.
+Sources keep their ids, so sending them again updates them. Sources that are turned off aren't sent.
 
 ## Adding a kind of source
 

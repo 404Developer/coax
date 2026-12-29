@@ -6,7 +6,9 @@ use crate::adapter::{self, SourceAdapter};
 use crate::catalog::{Catalog, Channel};
 use crate::config::{Config, Prefs, Provider, Status};
 use crate::guide::{Genre, Guide, Programme};
+use crate::lock::{Check, Pin};
 use crate::matcher::{self, Wanted, NONE};
+use crate::pair::{self, Offer};
 use crate::{failure, names, redact};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -43,7 +45,13 @@ pub struct Core {
     config: Config,
     sources: FxHashMap<String, Source>,
     dirty: bool,
+    /// The code on screen while a computer is sending its sources.
+    offer: Option<Offer>,
+    /// The PIN was given. Never saved, so every start is locked.
+    open: bool,
 }
+
+const SHUT: &str = "Type your PIN first.";
 
 /// A channel address: source id plus stable channel key, as `source:hexkey`.
 type Spot<'a> = (&'a str, &'a Source, usize);
@@ -239,6 +247,9 @@ impl Core {
     }
 
     pub fn stream(&self, id: &str) -> Result<StreamInfo, String> {
+        if self.find(id).is_some_and(|spot| self.shuts(spot)) {
+            return Err("This channel is locked. Type your PIN to watch it.".into());
+        }
         let (pid, source, at) = self.locate(id).ok_or("This channel is no longer in the playlist.")?;
         let provider = self.provider(pid)?;
         let channel = &source.catalog.channels[at];
@@ -254,9 +265,10 @@ impl Core {
         })
     }
 
-    /// Every source in use with its private links, for a TV being paired.
+    /// Every source in use with its private links, for a device being paired.
+    /// Locks stay here, so whatever has one needs the PIN to go.
     pub fn share(&self) -> Vec<u8> {
-        let sources: Vec<&Provider> = self.config.providers.iter().filter(|p| p.enabled).collect();
+        let sources: Vec<&Provider> = self.config.providers.iter().filter(|p| p.enabled && !(self.shut() && self.guarded(&p.id))).collect();
         json!({ "sources": sources }).to_string().into_bytes()
     }
 
@@ -280,7 +292,7 @@ impl Core {
             } else if !usable {
                 source["id"] = "".into();
             }
-            match self.save_source(&json!({ "source": source }), now) {
+            match self.store_source(&json!({ "source": source }), now) {
                 Ok(mut done) => {
                     let name = self.provider(done["id"].as_str().unwrap_or(""))?.name.clone();
                     done["name"] = name.into();
@@ -293,6 +305,27 @@ impl Core {
             Some(error) if saved.is_empty() => Err(error),
             _ => Ok(saved.into()),
         }
+    }
+
+    /// Makes a code to show, and the message that goes to the computer.
+    fn pair_offer(&mut self, params: &Value) -> Reply {
+        let random = pair::unhex(arg(params, "random")?).and_then(|r| r.try_into().ok()).ok_or("Pairing needs random numbers.")?;
+        let made = self.offer.insert(Offer::new(&random));
+        Ok(json!({ "code": made.code, "message": made.message }))
+    }
+
+    /// Takes the sources that came with a code. Null when it was another code.
+    fn pair_accept(&mut self, params: &Value, now: u32) -> Reply {
+        let offer = self.offer.take().ok_or("No code is on screen.")?;
+        let Some((data, reply)) = offer.open(arg(params, "message")?, arg(params, "sealed")?) else { return Ok(Value::Null) };
+        Ok(match self.receive(&data, now) {
+            Ok(sources) => {
+                let names: Vec<&Value> = sources.as_array().into_iter().flatten().map(|s| &s["name"]).collect();
+                let reply = reply.seal(json!({ "sources": names }).to_string().as_bytes());
+                json!({ "sources": sources, "reply": reply })
+            }
+            Err(error) => json!({ "sources": [], "reply": reply.seal(json!({ "error": error }).to_string().as_bytes()) }),
+        })
     }
 
     pub fn redact(&self, text: &str) -> String {
@@ -319,8 +352,20 @@ impl Core {
     pub fn call(&mut self, method: &str, params: &Value, now: u32) -> Reply {
         match method {
             "state" => Ok(self.state()),
-            "source.save" => self.save_source(params, now),
-            "source.remove" => self.remove_source(arg(params, "id")?),
+            "source.save" => {
+                if self.shut() && self.locked(params["source"]["id"].as_str().unwrap_or("")) {
+                    return Err(SHUT.into());
+                }
+                self.store_source(params, now)
+            }
+            "source.remove" => {
+                let id = arg(params, "id")?;
+                // Its locked categories would lose their locks with it.
+                if self.shut() && self.guarded(id) {
+                    return Err(SHUT.into());
+                }
+                self.remove_source(id)
+            }
             "source.reveal" => self.reveal_source(arg(params, "id")?),
             "prefs.set" => self.set_prefs(params),
             "favourite" => self.toggle_favourite(arg(params, "id")?),
@@ -334,6 +379,23 @@ impl Core {
             "schedule" => self.schedule(params, now),
             "search" => Ok(self.search(params, now)),
             "redact" => Ok(self.redact(arg(params, "text")?).into()),
+            "lock.pin" => self.set_pin(params, now),
+            "lock.open" => Ok(self.unlock(arg(params, "pin")?, now)),
+            "lock.shut" => {
+                self.open = false;
+                Ok(Value::Null)
+            }
+            "lock.put" => self.put_lock(params),
+            "lock.off" => {
+                let answer = self.unlock(arg(params, "pin")?, now);
+                if answer["ok"] == true {
+                    self.drop_pin();
+                }
+                Ok(answer)
+            }
+            "lock.forget" => self.forget_pin(),
+            "pair.offer" => self.pair_offer(params),
+            "pair.accept" => self.pair_accept(params, now),
             "failure" => {
                 let others = params.get("othersOpen").and_then(Value::as_bool).unwrap_or(false);
                 let body = params.get("body").and_then(Value::as_str).unwrap_or("");
@@ -383,7 +445,89 @@ impl Core {
             "prefs": self.config.prefs,
             "favourites": self.config.favourites,
             "recents": self.config.recents,
+            "lock": { "pin": self.config.pin.is_some(), "open": self.open, "on": self.config.locks },
         })
+    }
+
+    // ---- the PIN ---------------------------------------------------------
+
+    /// Whether locked things are out of reach right now.
+    fn shut(&self) -> bool {
+        self.config.pin.is_some() && !self.open
+    }
+
+    fn locked(&self, id: &str) -> bool {
+        self.config.locks.iter().any(|l| l == id)
+    }
+
+    /// A source that is locked, or has something locked in it.
+    fn guarded(&self, provider: &str) -> bool {
+        let group = group_id(provider, "");
+        self.config.locks.iter().any(|l| l == provider || l.starts_with(&group))
+    }
+
+    fn shuts(&self, (pid, source, at): Spot) -> bool {
+        let group = &source.catalog.groups[source.catalog.channels[at].group as usize];
+        self.shut() && (self.locked(pid) || self.locked(&group_id(pid, group)))
+    }
+
+    /// Too many wrong PINs mean waiting: `wait` has the seconds.
+    fn unlock(&mut self, pin: &str, now: u32) -> Value {
+        let Some(own) = &mut self.config.pin else { return json!({ "ok": true, "wait": 0 }) };
+        let answer = own.check(pin, now);
+        self.dirty = true;
+        self.open |= answer == Check::Right;
+        json!({ "ok": answer == Check::Right, "wait": if let Check::Wait(seconds) = answer { seconds } else { 0 } })
+    }
+
+    /// Sets the first PIN, or another one for whoever knows the `old` one.
+    fn set_pin(&mut self, params: &Value, now: u32) -> Reply {
+        let next = Pin::new(arg(params, "pin")?, arg(params, "random")?)?;
+        if self.config.pin.is_some() {
+            let answer = self.unlock(params["old"].as_str().unwrap_or(""), now);
+            if answer["ok"] != true {
+                return Ok(answer);
+            }
+        }
+        self.config.pin = Some(next);
+        self.open = true;
+        self.dirty = true;
+        Ok(json!({ "ok": true, "wait": 0 }))
+    }
+
+    fn put_lock(&mut self, params: &Value) -> Reply {
+        let id = arg(params, "id")?;
+        if self.config.pin.is_none() {
+            return Err("Choose a PIN first.".into());
+        }
+        if self.shut() {
+            return Err(SHUT.into());
+        }
+        self.provider(id.split_once('|').map_or(id, |(provider, _)| provider))?;
+        self.config.locks.retain(|l| l != id);
+        if params["on"] == true {
+            self.config.locks.push(id.to_string());
+        }
+        self.dirty = true;
+        Ok(Value::Null)
+    }
+
+    fn drop_pin(&mut self) {
+        self.config.pin = None;
+        self.config.locks.clear();
+        self.open = false;
+        self.dirty = true;
+    }
+
+    /// The way out for a forgotten PIN: it goes, and so does every source it
+    /// guarded, so nobody gets to see what was locked.
+    fn forget_pin(&mut self) -> Reply {
+        let gone: Vec<String> = self.provider_ids().into_iter().filter(|id| self.guarded(id)).collect();
+        for id in &gone {
+            self.remove_source(id)?;
+        }
+        self.drop_pin();
+        Ok(gone.into())
     }
 
     fn masked_settings(provider: &Provider) -> Map<String, Value> {
@@ -405,7 +549,7 @@ impl Core {
 
     /// Saves a source. Secret settings and guide links the form did not touch
     /// come back masked, and a masked value means "keep what is stored".
-    fn save_source(&mut self, params: &Value, now: u32) -> Reply {
+    fn store_source(&mut self, params: &Value, now: u32) -> Reply {
         let input = params.get("source").ok_or("Missing \"source\".")?;
         let mut next: Provider = serde_json::from_value(input.clone()).map_err(|_| "Those settings are not valid.".to_string())?;
         let old = self.config.providers.iter().find(|p| p.id == next.id && !next.id.is_empty()).cloned();
@@ -492,6 +636,7 @@ impl Core {
         self.config.recents.retain(|f| !f.starts_with(&channel));
         self.config.prefs.hidden_groups.retain(|g| !g.starts_with(&group));
         self.config.prefs.pinned_groups.retain(|g| !g.starts_with(&group));
+        self.config.locks.retain(|l| l != id && !l.starts_with(&group));
         self.sources.remove(id);
         self.dirty = true;
         Ok(Value::Null)
@@ -499,6 +644,10 @@ impl Core {
 
     fn reveal_source(&self, id: &str) -> Reply {
         let p = self.provider(id)?;
+        // With its link, somebody could add the same source again without locks.
+        if self.shut() && self.guarded(id) {
+            return Err(SHUT.into());
+        }
         Ok(json!({ "settings": p.settings, "epgUrls": p.epg_urls }))
     }
 
@@ -534,7 +683,12 @@ impl Core {
         Ok(Value::Null)
     }
 
+    /// A channel the viewer may see.
     fn locate(&self, id: &str) -> Option<Spot<'_>> {
+        self.find(id).filter(|spot| !self.shuts(*spot))
+    }
+
+    fn find(&self, id: &str) -> Option<Spot<'_>> {
         let (provider, key) = id.rsplit_once(':')?;
         let (provider, source) = self.sources.get_key_value(provider)?;
         let at = source.catalog.find(u64::from_str_radix(key, 16).ok()?)?;
@@ -553,10 +707,18 @@ impl Core {
         self.config.prefs.hidden_groups.iter().map(String::as_str).collect()
     }
 
+    /// Which groups of a source are out of reach without the PIN, by group index.
+    fn shut_groups(&self, provider: &str, source: &Source) -> Vec<bool> {
+        let whole = self.shut() && self.locked(provider);
+        let locks: FxHashSet<&str> = if self.shut() { self.config.locks.iter().map(String::as_str).collect() } else { FxHashSet::default() };
+        source.catalog.groups.iter().map(|g| whole || locks.contains(group_id(provider, g).as_str())).collect()
+    }
+
     /// Which groups of a source are visible, by group index.
     fn visible_groups(&self, provider: &str, source: &Source) -> Vec<bool> {
         let hidden = self.hidden();
-        source.catalog.groups.iter().map(|g| !hidden.contains(group_id(provider, g).as_str())).collect()
+        let shut = self.shut_groups(provider, source);
+        source.catalog.groups.iter().zip(shut).map(|(g, shut)| !shut && !hidden.contains(group_id(provider, g).as_str())).collect()
     }
 
     fn select(&self, filter: &Filter) -> Vec<Spot<'_>> {
@@ -570,7 +732,7 @@ impl Core {
                 continue;
             }
             let allowed: Vec<bool> = match &filter.group {
-                Some(id) => source.catalog.groups.iter().map(|g| group_id(pid, g) == *id).collect(),
+                Some(id) => source.catalog.groups.iter().zip(self.shut_groups(pid, source)).map(|(g, shut)| !shut && group_id(pid, g) == *id).collect(),
                 None => self.visible_groups(pid, source),
             };
             for (at, channel) in source.catalog.channels.iter().enumerate() {
@@ -620,15 +782,26 @@ impl Core {
         let pinned: FxHashSet<&str> = self.config.prefs.pinned_groups.iter().map(String::as_str).collect();
         let mut out = Vec::new();
         for (pid, source) in self.enabled() {
+            // A locked source gives away its name and nothing else.
+            if self.shut() && self.locked(pid) {
+                let name = self.provider(pid).map_or("", |p| &p.name);
+                out.push(json!({
+                    "id": pid, "name": name, "provider": pid, "count": 0,
+                    "hidden": false, "pinned": false, "locked": true, "shut": true, "whole": true,
+                }));
+                continue;
+            }
             let mut counts = vec![0u32; source.catalog.groups.len()];
             for c in &source.catalog.channels {
                 counts[c.group as usize] += 1;
             }
             for (group, count) in source.catalog.groups.iter().zip(counts) {
                 let id = group_id(pid, group);
+                let locked = self.locked(&id);
                 out.push(json!({
                     "name": group, "provider": pid, "count": count,
-                    "hidden": hidden.contains(id.as_str()), "pinned": pinned.contains(id.as_str()), "id": id,
+                    "hidden": hidden.contains(id.as_str()), "pinned": pinned.contains(id.as_str()),
+                    "locked": locked, "shut": locked && self.shut(), "id": id,
                 }));
             }
         }
@@ -655,7 +828,7 @@ impl Core {
         let mut hits: Vec<Spot> = self
             .enabled()
             .flat_map(|(pid, s)| (0..s.catalog.channels.len()).map(move |at| (pid, s, at)))
-            .filter(|(_, s, at)| s.catalog.channels[*at].number == wanted)
+            .filter(|spot| spot.1.catalog.channels[spot.2].number == wanted && !self.shuts(*spot))
             .collect();
         hits.sort_by_key(|(pid, _, _)| *pid != current);
         hits.first().map_or(Value::Null, |spot| self.card(*spot, now))

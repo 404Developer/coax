@@ -6,7 +6,7 @@ import { Grid } from '../components/grid'
 import { count } from '../format'
 import { focus, focusFirst, resume } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, picking, player, revision, setPicking, state, theatre, togglePick, watchTogether } from '../store'
+import { call, openCategory, picking, player, revision, setPicking, state, theatre, togglePick, watchTogether } from '../store'
 import { steady } from '../steady'
 
 const MOVES = ['up', 'down', 'left', 'right', 'ok', 'chup', 'chdown']
@@ -15,9 +15,18 @@ const MOVES = ['up', 'down', 'left', 'right', 'ok', 'chup', 'chdown']
 export const Picker = () => {
   let root!: HTMLDivElement
   let list!: HTMLDivElement
-  const [categories] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
+  const [categories, { refetch }] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
   const shown = createMemo(() => (categories.latest ?? []).filter((c) => !c.hidden))
   const [group, setGroup] = createSignal<string | null>(null)
+  const choose = async (entry: Category) => {
+    const c = await openCategory(entry)
+    if (!c) return
+    if (entry.shut) await refetch()
+    setText('')
+    setQuery('')
+    setGroup(c.id)
+    if (entry.whole) focus(list.querySelector<HTMLElement>('.is-active'))
+  }
   const [text, setText] = createSignal('')
   const [query, setQuery] = createSignal('')
   createEffect(on(text, (value) => {
@@ -68,8 +77,8 @@ export const Picker = () => {
           <button type="button" class="side__item" classList={{ 'is-active': !group() && !query() }} data-f data-default onClick={() => { setText(''); setQuery(''); setGroup(null) }}>All channels</button>
           <For each={shown()}>
             {(c) => (
-              <button type="button" class="side__item" classList={{ 'is-active': !query() && group() === c.id }} data-f onClick={() => { setText(''); setQuery(''); setGroup(c.id) }}>
-                <span>{c.name}</span><i>{count(c.count)}</i>
+              <button type="button" class="side__item" classList={{ 'is-active': !query() && group() === c.id }} data-f onClick={() => void choose(c)}>
+                <span>{c.name}</span><i>{c.shut ? <Icon name="lock" /> : count(c.count)}</i>
               </button>
             )}
           </For>

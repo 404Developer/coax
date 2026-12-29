@@ -780,9 +780,166 @@ export const scenarios = {
     await until('the categories', () => page.eval(`!!(${pin})`))
     await page.eval(`${pin}.focus()`)
     await page.key('Enter')
-    await until('the pin', () => page.eval(`${pin}.innerText.trim() === 'Pinned'`))
+    await until('the pin', () => page.eval(`${pin}.innerText.trim() === 'On Home'`))
     await sleep(700)
     assert.equal(await page.eval(`document.activeElement === ${pin}`), true, 'still on the button that was pressed')
+  },
+
+  async 'a PIN for categories and sources'({ page, mock, shot, restart, note, app }) {
+    const typePin = async (page, pin) => {
+      await until('the PIN prompt', () => has(page, '.pin'))
+      for (const digit of pin) await page.key(digit)
+    }
+    const prompt = (page) => page.eval(`(document.querySelector('.pin h2') || { innerText: '' }).innerText`)
+    const gone = (page) => until('the prompt to close', async () => !(await has(page, '.pin')))
+    const row = (name) => `[].slice.call(document.querySelectorAll('.setrow')).find((r) => r.innerText.indexOf('${name}') === 0)`
+    const side = (page) => text(page, '.side')
+    const grid = (page, wanted, sight = true) => until(`${wanted} ${sight ? 'in' : 'out of'} sight`, async () => {
+      const shown = await text(page, '.grid')
+      return /\w/.test(shown) && shown.includes(wanted) === sight
+    })
+
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await press(page, 'Channels', '.header')
+    await grid(page, 'Harbour News')
+
+    // The first lock asks for a new PIN, and typing it differently the second time starts over.
+    await press(page, 'Settings', '.header')
+    await press(page, 'Categories', '.side')
+    await until('the categories', () => page.eval(`!!${row('News')}`))
+    const lock = `[].slice.call(${row('News')}.querySelectorAll('button')).pop()`
+    await page.eval(`${lock}.focus()`)
+    await page.key('Enter')
+    await until('a new PIN', async () => (await prompt(page)) === 'Choose a PIN')
+    await shot('choose')
+    await typePin(page, '2580')
+    await until('the second time', async () => (await prompt(page)) === 'Type it once more')
+    await typePin(page, '2581')
+    await until('another go', async () => /weren’t the same/.test(await text(page, '.pin__note')))
+    await typePin(page, '2580')
+    await until('the second time', async () => (await prompt(page)) === 'Type it once more')
+    // By arrows alone, for remotes without number keys: 2, 5, 8 and 0 lie below each other.
+    await until('the first key', async () => (await focusedName(page)) === '5')
+    await page.key('ArrowUp')
+    for (let i = 0; i < 4; i++) { if (i) await page.key('ArrowDown'); await page.key('Enter') }
+    await gone(page)
+    await until('the lock', () => page.eval(`${lock}.innerText.trim() === 'Locked'`))
+    assert.equal(await page.eval(`document.activeElement === ${lock}`), true, 'back on the button that was pressed')
+    await shot('locked-category')
+
+    // Leaving Settings closes it.
+    await press(page, 'Channels', '.header')
+    await grid(page, 'Harbour News', false)
+    assert.match(await side(page), /News/, 'the category itself is still listed')
+    assert.equal(await count(page, '.side .icon'), 1, 'with a lock')
+    await shot('channels')
+    await press(page, 'Home', '.header')
+    await until('Home without it', async () => { const all = await text(page, '.home'); return /Meridian/.test(all) && !/Harbour News|Tideway/.test(all) })
+    await openSearch(page)
+    await page.type('harbour news')
+    await until('no results', async () => /Nothing matches/.test(await text(page, '.search__results')))
+
+    // The wrong PIN changes nothing, the right one opens the category.
+    const news = `[].slice.call(document.querySelectorAll('.side .side__item')).find((b) => b.innerText.indexOf('News') === 0)`
+    await press(page, 'Channels', '.header')
+    await until('the category', () => page.eval(`!!${news}`))
+    await page.eval(`${news}.focus()`)
+    await page.key('Enter')
+    await typePin(page, '1111')
+    await until('a refusal', async () => /isn’t the PIN/.test(await text(page, '.pin__note')))
+    await shot('wrong')
+    await typePin(page, '2580')
+    await gone(page)
+    await grid(page, 'Harbour News')
+    await grid(page, 'Meridian', false)
+
+    // Locking again stops what is playing of it.
+    await openChannel(page, 'Harbour News')
+    if (page.codecs !== false) await moving(page, '.theatre')
+    await press(page, page.codecs !== false ? 'Mini player' : 'Keep browsing', '.theatre')
+    await press(page, 'Lock again', '.header')
+    await grid(page, 'Harbour News', false)
+    await until('the player to stop', async () => !(await has(page, '.dock')) && (await mock.stats()).open === 0, 8000)
+    await grid(page, 'Meridian')
+
+    // Number keys don't get around it.
+    await openChannel(page, 'Meridian One')
+    for (const digit of '102') await page.key(digit)
+    await sleep(2500)
+    assert.match(await text(page, '.osd__channel'), /Meridian One/)
+
+    if (app.leave && page.codecs !== false) {
+      // A TV put aside closes it too, and what was playing of it doesn't come back.
+      await press(page, 'Mini player', '.theatre')
+      await page.eval(`${news}.click()`)
+      await typePin(page, '25')
+      await until('the last message to go', async () => !(await has(page, '.toast')))
+      await shot('prompt')
+      await typePin(page, '80')
+      await gone(page)
+      await grid(page, 'Harbour News')
+      await openChannel(page, 'Harbour News')
+      await moving(page, '.theatre')
+      await app.leave(page)
+      await until('the stream to be given back', async () => (await mock.stats()).open === 0, 8000)
+      await sleep(1500)
+      await app.comeBack(page)
+      await until('the list', () => has(page, '.shell'))
+      await sleep(1500)
+      assert.equal(await has(page, '.theatre'), false, 'the player is closed')
+      assert.equal((await mock.stats()).open, 0, 'and nothing plays')
+      await grid(page, 'Harbour News', false)
+    } else note('only TV apps with video are put aside')
+
+    // A whole source: only its name is left.
+    page = await restart()
+    await until('Home after a restart', () => has(page, '.home .card'), 20000)
+    assert.doesNotMatch(await text(page, '.home'), /Harbour News/)
+    await press(page, 'Settings', '.header')
+    await press(page, 'Lock', '.source')
+    await typePin(page, '2580')
+    await gone(page)
+    await until('the lock', async () => /Locked/.test(await text(page, '.source')))
+    await shot('locked-source')
+    await press(page, 'Home', '.header')
+    await until('an empty Home', async () => /Everything here is locked/.test(await text(page, '.home')))
+    await sleep(700)
+    if ((await focusedName(page)) !== 'Type the PIN') await page.key('ArrowDown')
+    assert.equal(await focusedName(page), 'Type the PIN', 'the way in is within reach of a remote')
+    await shot('home')
+    await press(page, 'Settings', '.header')
+    await press(page, 'Edit', '.source')
+    await until('the PIN prompt', () => has(page, '.pin'))
+    await page.key('Escape')
+    await gone(page)
+    assert.equal(await has(page, '.settings form'), false, 'no way to its link')
+    await press(page, 'Channels', '.header')
+    await until('only its name', async () => /Harbour TV/.test(await side(page)) && !/Films|Sport/.test(await side(page)))
+    await page.eval(`[].slice.call(document.querySelectorAll('.side .side__item')).pop().click()`)
+    await typePin(page, '2580')
+    await gone(page)
+    await grid(page, 'Meridian')
+    assert.match(await side(page), /Films/)
+    // Nobody touches it for half an hour.
+    await page.eval(`void (() => { const real = Date.now; window.later = 31 * 60000; Date.now = () => real.call(Date) + window.later })()`)
+    await until('it to close by itself', async () => /Harbour TV/.test(await side(page)) && !/Films/.test(await side(page)), 12000)
+    await page.eval('void (window.later = 0)')
+
+    // Forgotten: the PIN goes, and the source with it.
+    await press(page, 'Settings', '.header')
+    await press(page, 'PIN lock', '.side')
+    await until('what is locked', async () => /Harbour TV[^]*The whole source|News[^]*Category in Harbour TV/.test(await text(page, '.settings')))
+    await shot('settings')
+    await press(page, 'Turn PIN off', '.settings')
+    await press(page, 'Forgotten it?', '.pin')
+    assert.match(await text(page, '.pin'), /Harbour TV/)
+    await shot('forgotten')
+    await press(page, 'Remove the source and the PIN', '.pin')
+    await gone(page)
+    await until('no PIN', async () => /Choose a PIN/.test(await text(page, '.settings')))
+    await press(page, 'Sources', '.side')
+    await until('no sources', async () => /Add a playlist to start watching/.test(await text(page, '.settings')))
   },
 
   async 'pairing a TV with the computer'({ page, mock, shot, note, kind, app }) {
@@ -796,6 +953,7 @@ export const scenarios = {
     const otherPage = await other.open()
     const [pc, tv] = onPc ? [page, otherPage] : [otherPage, page]
     const code = () => until('a code on the TV', async () => (await text(tv, '.pair__code')).replace(/\D/g, ''))
+    const choose = () => until('the TV in the list', () => pc.eval(`(() => { const tv = document.querySelector('.settings .line'); if (tv) tv.click(); return !!tv })()`))
     const label = () => pc.eval(`[...document.querySelectorAll('.settings input')].map((i) => i.getAttribute('aria-label') || '').find((name) => name.startsWith('Code shown on ')) || ''`)
     let name
     const type = async (digits) => {
@@ -808,13 +966,14 @@ export const scenarios = {
       await firstRun(tv)
       await press(pc, 'Settings', '.header')
       const started = Date.now()
-      await press(pc, 'Pair a TV', '.settings')
+      await press(pc, 'Send to a device', '.settings')
+      await choose()
       const first = await code()
       note(`the code was on the TV ${Date.now() - started} ms after the click`)
       await shot('code')
       await type(first === '111111' ? '222222' : '111111')
       await until('a new code', async () => (await code()) !== first)
-      await until('the reason on the computer', async () => /isn't the code/.test(await text(pc, '.settings')))
+      await until('the reason on the computer', async () => /isn’t the code/.test(await text(pc, '.settings')))
       await type(await code())
       await until('the computer to say so', async () => (await text(pc, '.settings')).includes(`Harbour TV is on ${name} now`))
       // Nothing was pressed on the TV, and it goes on to Home by itself.
@@ -826,20 +985,22 @@ export const scenarios = {
 
       // Again, but the viewer declines with the remote, and then changes their mind.
       await press(pc, 'Done', '.settings')
-      await press(pc, 'Pair a TV', '.settings')
+      await press(pc, 'Send to a device', '.settings')
+      await choose()
       await code()
       await tv.key('Escape')
       await until('the code to go', async () => !(await has(tv, '.pair')))
       assert.equal(await has(tv, '.source'), true, 'Back did nothing else')
-      await until('the computer to notice', async () => /stopped on the TV/.test(await text(pc, '.settings')))
-      await until('the TV in the list', () => pc.eval(`(() => { const tv = document.querySelector('.settings .line'); if (tv) tv.click(); return !!tv })()`))
+      await until('the computer to notice', async () => /was stopped on/.test(await text(pc, '.settings')))
+      await choose()
       await type(await code())
       await until('nothing new', async () => /already has everything/.test(await text(tv, '.toast')))
       assert.equal(await count(tv, '.source'), 1, 'pairing twice adds nothing twice')
 
       // Closing the panel on the computer clears the TV's screen.
       await press(pc, 'Done', '.settings')
-      await press(pc, 'Pair a TV', '.settings')
+      await press(pc, 'Send to a device', '.settings')
+      await choose()
       await code()
       await press(pc, 'Cancel', '.settings')
       await until('the code to go', async () => !(await has(tv, '.pair')))
@@ -847,6 +1008,100 @@ export const scenarios = {
       for (const line of otherPage.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
     } finally {
       await other.shut(otherPage).catch(() => {})
+      other.clean()
+    }
+  },
+
+  async 'sending sources to another computer'({ page, mock, shot, note, kind, app, restart }) {
+    if (kind !== 'windows' && kind !== 'mac') return note('needs two computers')
+    // Each behaves like either system: a Mac waits for calls, and a Windows PC has to ask first.
+    app.pairAs = ',here,waits'
+    page = await restart()
+    const other = await TARGETS[kind](mock, { pairPort: app.pairPort, pairAs: ',here,asks' })
+    let there = await other.open()
+    const code = (on) => until('a code', async () => (await text(on, '.pair__code')).replace(/\D/g, ''))
+    const send = async (from) => {
+      await press(from, 'Settings', '.header')
+      await press(from, 'Send to a device', '.settings')
+    }
+    const type = async (from, digits) => {
+      const label = await until('a field for the code', () => from.eval(`([...document.querySelectorAll('.settings input')].map((i) => i.getAttribute('aria-label') || '').find((name) => name.startsWith('Code shown on ')) || '')`))
+      await fill(from, label, digits)
+    }
+    try {
+      await firstRun(page)
+      await addHarbour(page, mock)
+      await firstRun(there)
+      assert.equal(await there.eval(`!!document.activeElement.closest('.welcome__main')`), true, 'the form comes first')
+      // Escape leaves the panel and not the app.
+      await press(there, 'Get from a computer')
+      await until('the panel', async () => /Waiting for the other computer/.test(await text(there, '.welcome__main')))
+      await there.key('Escape')
+      await until('the form again', () => has(there, '.welcome form'))
+      await press(there, 'Get from a computer')
+      assert.match(await until('the way for two Windows PCs', async () => (await text(there, '.welcome__main')).match(/Let Windows PCs find this one/)?.[0]), /Let/)
+      await there.shot(`target/e2e/${kind}/sending-sources-to-another-computer-waiting.png`)
+
+      // From a Mac to a Windows PC, which has to do the calling.
+      const started = Date.now()
+      await send(page)
+      const first = await code(there)
+      note(`to a PC that can’t be called: the code was there after ${Date.now() - started} ms`)
+      await there.shot(`target/e2e/${kind}/sending-sources-to-another-computer-code.png`)
+      await type(page, first === '111111' ? '222222' : '111111')
+      await until('a new code', async () => (await code(there)) !== first)
+      await until('the reason', async () => /isn’t the code/.test(await text(page, '.settings')))
+      await shot('wrong')
+      await type(page, await code(there))
+      await until('the sender to say so', async () => /Harbour TV is on .+ now/.test(await text(page, '.settings')))
+      await until('Home on the other computer', () => has(there, '.home .card'), 30000)
+      assert.equal(await has(there, '.pair'), false)
+      await press(there, 'Settings', '.header')
+      await until('the same source', async () => /Harbour TV[\s\S]*15 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(there, '.source')), 20000)
+      assert.doesNotMatch(await there.eval('document.body.innerHTML'), new RegExp(KEY), 'links stay masked')
+
+      // Back from the Windows PC to the Mac, with a source that is new there.
+      await press(there, 'Add source', '.settings')
+      await press(there, 'Xtream login')
+      await fill(there, 'Name', 'Lane')
+      await fill(there, 'Server address', mock.url)
+      await fill(there, 'Username', 'lane')
+      await fill(there, 'Password', 'lane-pass-789')
+      await press(there, 'Add source', 'form')
+      await until('both sources', async () => /Lane[\s\S]*3 channels/.test(await text(there, '.settings')), 20000)
+      await press(page, 'Done', '.settings')
+      await press(page, 'Get from a computer', '.settings')
+      await until('the panel', async () => /Waiting for the other computer/.test(await text(page, '.settings')))
+      assert.doesNotMatch(await text(page, '.settings'), /Windows/, 'nothing to ask for on a Mac')
+      await send(there)
+      await code(page)
+      await page.key('Escape')
+      await until('the code to go', async () => !(await has(page, '.pair')))
+      await until('the sender to notice', async () => /was stopped on/.test(await text(there, '.settings')))
+      await until('it in the list', () => there.eval(`(() => { const it = document.querySelector('.settings .line'); if (it) it.click(); return !!it })()`))
+      await type(there, await code(page))
+      await until('the sender to say so', async () => /Harbour TV and Lane are on .+ now/.test(await text(there, '.settings')))
+      await until('the new source', async () => /Lane[\s\S]*3 channels/.test(await text(page, '.settings')), 20000)
+      assert.equal(await count(page, '.source'), 2, 'and nothing twice')
+
+      // Between two Windows PCs one has to allow being called.
+      await press(there, 'Done', '.settings')
+      app.pairAs = ',here,asks'
+      page = await restart()
+      await firstRun(page)
+      await until('Home', () => has(page, '.home .card'), 20000)
+      await press(page, 'Settings', '.header')
+      await press(page, 'Get from a computer', '.settings')
+      await until('the panel', async () => /Waiting for the other computer/.test(await text(page, '.settings')))
+      await send(there)
+      await sleep(2500)
+      assert.equal(await has(there, '.settings .line'), false, 'not found before it is allowed')
+      await press(page, 'Let Windows PCs find this one', '.settings')
+      await type(there, await code(page))
+      await until('nothing new', async () => /already has everything/.test(await text(page, '.toast')))
+      for (const line of there.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
+    } finally {
+      await other.shut(there).catch(() => {})
       other.clean()
     }
   },

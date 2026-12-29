@@ -5,7 +5,7 @@ import { Art } from '../components/art'
 import { TextField } from '../components/form'
 import { day, span } from '../format'
 import { lastUsed, settle } from '../nav/focus'
-import { call, clock, dropPreview, recall, setDetails, watch } from '../store'
+import { call, clock, dropPreview, recall, setDetails, state, watch } from '../store'
 
 interface Results { channels: Channel[]; programmes: { channel: Channel; programme: Programme }[] }
 
@@ -22,7 +22,7 @@ export const Search = () => {
     const timer = setTimeout(() => setQuery(value.trim()), 180)
     onCleanup(() => clearTimeout(timer))
   }))
-  const [results] = createResource(() => query() || null, (q) => call<Results>('search', { q, limit: 40 }))
+  const [results] = createResource(() => (query() ? ([query(), state.lock.open] as const) : null), ([q]) => call<Results>('search', { q, limit: 40 }))
   let back = before
   createEffect(on(results, (found) => {
     if (!found || !back) return

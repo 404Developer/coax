@@ -138,6 +138,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 /* Something new waits behind it. */
 .pill__new { position: absolute; top: .8rem; right: .8rem; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--copper); }
 .pill--icon.is-active { color: var(--copper); }
+.pill--open { color: var(--copper); }
 .pill[disabled] { opacity: .35; }
 [data-modality='pointer'] .pill:not([disabled]):hover { color: var(--cream); }
 [data-modality='keys'] .pill:focus { background: var(--cream); color: var(--ink); }
@@ -287,6 +288,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .side__item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side__item small { display: block; font-size: 1.6rem; color: var(--dim); font-weight: 400; }
 .side__item i { margin-left: auto; padding-left: 1.4rem; font-style: normal; font-weight: 400; font-size: 1.8rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+.side__item .icon { width: 2.2rem; height: 2.2rem; vertical-align: middle; }
 .side__item.is-active { color: var(--cream); background: var(--panel); }
 [data-modality='pointer'] .side__item:hover { color: var(--cream); background: var(--raised); }
 [data-modality='keys'] .side__item:focus { background: var(--cream); color: var(--ink); }
@@ -353,6 +355,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .source__pair { margin-top: 2.4rem; }
 .finding { display: flex; align-items: center; padding: 1rem 0; }
 .finding .loop { width: 7rem; height: 7rem; margin-right: 2.6rem; }
+.line__icon { margin-right: 1.6rem; color: var(--quiet); }
 .bar { display: block; position: relative; height: .6rem; margin-top: 1.4rem; border-radius: 1rem; background: rgba(244, 237, 228, .14); overflow: hidden; }
 .bar::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 30%; border-radius: inherit; background: var(--copper); animation: bar 1.4s ease-in-out infinite alternate; }
 @keyframes bar { from { transform: translateX(0); } to { transform: translateX(233%); } }
@@ -377,6 +380,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .welcome__side p { font-size: 2.5rem; color: var(--quiet); max-width: 52rem; }
 .welcome__side .welcome__pair { font-size: 2.2rem; margin-top: 4rem; }
 .welcome__pair b { color: var(--cream); font-weight: 600; }
+.welcome__side .btn { align-self: flex-start; margin-top: 2.4rem; }
 .welcome__main { flex: 1; overflow-y: auto; background: var(--raised); padding: 9rem 9rem 9rem 7rem; }
 .welcome__work { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .welcome__work h2 { font-size: 4rem; margin-bottom: 1rem; }
@@ -399,6 +403,17 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .pair__code span { display: inline-block; width: 4rem; }
 .pair .buttons { justify-content: center; margin-right: 0; }
 .pair .buttons > * { margin-right: 0; }
+.pin { text-align: center; width: 62rem; padding: 4.4rem 6rem; }
+.pin__note { min-height: 3rem; color: var(--quiet); }
+.pin__note.is-wrong { color: var(--copper); }
+.pin__dots { display: flex; justify-content: center; margin: 2.4rem 0 3rem; }
+.pin__dots i { width: 2.4rem; height: 2.4rem; margin: 0 1.1rem; border-radius: 50%; border: .3rem solid var(--dim); }
+.pin__dots i.is-on { background: var(--copper); border-color: var(--copper); }
+.pin__keys { display: grid; grid-template-columns: repeat(3, 11rem); grid-gap: 1.6rem; justify-content: center; }
+.pin__keys .btn { height: 7.6rem; padding: 0; border-radius: 3.8rem; justify-content: center; font-size: 3.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pin__keys .icon { margin: 0; width: 3rem; height: 3rem; }
+.pin .buttons { justify-content: center; margin-right: 0; margin-top: 3.4rem; }
+.pin .buttons > * { margin: 0 .7rem 1.4rem; }
 .sheet { position: relative; width: 118rem; height: 92rem; background: var(--raised); border-radius: 2.4rem; overflow: hidden; }
 .sheet__art { bottom: auto; height: 46rem; }
 .sheet__art::after { content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(0deg, var(--raised), rgba(30, 27, 23, .1) 75%); }

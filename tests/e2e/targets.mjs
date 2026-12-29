@@ -87,7 +87,7 @@ async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.fin
   return { open, shut, files: () => everyFile(profile), clean: () => { server?.close(); wipe(profile) } }
 }
 
-async function inWindows({ pairPort } = {}) {
+async function inWindows({ pairPort, pairAs = '' } = {}) {
   // A port of their own keeps tests away from each other and from real TVs.
   pairPort ??= await freePort()
   const exe = resolve(process.env.COAX_EXE ?? 'target/release/coax.exe')
@@ -95,11 +95,13 @@ async function inWindows({ pairPort } = {}) {
   let child
   return {
     pairPort,
+    /** How it finds others from the next start on; see `test` in apps/desktop/src/near.rs. */
+    pairAs,
     async open() {
       const port = await freePort()
       child = spawn(exe, [], {
         stdio: 'ignore',
-        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), COAX_PAIR_PORT: String(pairPort), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio ${UNCOVERED}` },
+        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), COAX_PAIR_TEST: `${pairPort}${this.pairAs}`, WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio ${UNCOVERED}` },
       })
       const page = await attach(port, (t) => t.url.includes('tauri.localhost'))
       // Tests hold a fixed layout whatever the screen scaling.
@@ -128,7 +130,7 @@ const MAC_KEYS = {
 }
 
 /** The app built with `--features drive`; see apps/desktop/src/drive.rs. */
-async function onMac({ pairPort } = {}) {
+async function onMac({ pairPort, pairAs = '' } = {}) {
   pairPort ??= await freePort()
   const bundle = resolve(process.env.COAX_APP ?? 'target/drive/release/bundle/macos/Coax.app')
   const data = mkdtempSync(join(tmpdir(), 'coax-e2e-'))
@@ -137,9 +139,10 @@ async function onMac({ pairPort } = {}) {
   let pid
   return {
     pairPort,
+    pairAs,
     async open() {
       const port = await freePort()
-      launch({ COAX_DRIVE_PORT: port, COAX_PAIR_PORT: pairPort })
+      launch({ COAX_DRIVE_PORT: port, COAX_PAIR_TEST: `${pairPort}${this.pairAs}` })
       const ask = async (path, body) => {
         const response = await fetch(`http://127.0.0.1:${port}/${path}`, body === undefined ? {} : { method: 'POST', body })
         if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)

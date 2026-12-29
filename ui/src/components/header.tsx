@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import { time } from '../format'
 import { dispatch } from '../nav/keys'
-import { clock, go, multi, openGuide, openPicker, platform, player, playing, previous, setModality, update, view, type ViewName } from '../store'
+import { clock, go, lockUp, multi, openGuide, openPicker, platform, player, playing, previous, say, setModality, state, update, view, type ViewName } from '../store'
 import { Icon, Mark, Wordmark } from './brand'
 
 const TABS: [ViewName, string][] = [['home', 'Home'], ['guide', 'TV Guide'], ['channels', 'Channels'], ['saved', 'Saved'], ['search', 'Search']]
@@ -34,6 +34,11 @@ export const Header = () => (
       <Show when={player.capacity > 1}>
         <button type="button" class="pill pill--icon" data-f aria-label="Multiview" title="Multiview: watch several channels at once" onClick={() => openPicker()}>
           <Icon name="multi" />
+        </button>
+      </Show>
+      <Show when={state.lock.open && state.lock.on.length}>
+        <button type="button" class="pill pill--icon pill--open" data-f aria-label="Lock again" title="Lock again" onClick={() => void lockUp().then(() => say('Locked'))}>
+          <Icon name="unlock" />
         </button>
       </Show>
       <button type="button" class="pill pill--icon" classList={{ 'is-active': view() === 'settings' }} data-f data-tab="settings" aria-label={update() ? 'Settings, update available' : 'Settings'} title="Settings" onClick={() => go('settings')}>

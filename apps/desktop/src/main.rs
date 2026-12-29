@@ -4,8 +4,10 @@
 mod drive;
 mod ffmpeg;
 mod host;
+mod near;
 mod pair;
 mod proxy;
+mod receive;
 mod refresh;
 mod update;
 mod vault;
@@ -13,6 +15,7 @@ mod vault;
 use coax_core::failure::Kind;
 use host::{channels_file, guide_file, lock, Failure, Host};
 use pair::Pairing;
+use receive::{Receiving, Waiting};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -24,9 +27,10 @@ type Shared<'a> = State<'a, Arc<Host>>;
 
 /// The interface has (re)loaded: nothing from before is still being watched.
 #[tauri::command]
-async fn ready(host: Shared<'_>, pairing: State<'_, Arc<Pairing>>) -> Result<(), ()> {
+async fn ready(host: Shared<'_>, pairing: State<'_, Arc<Pairing>>, receiving: State<'_, Arc<Receiving>>) -> Result<(), ()> {
     proxy::close_all(&host).await;
     pairing.stop();
+    receiving.rest();
     Ok(())
 }
 
@@ -78,8 +82,8 @@ async fn close_stream(host: Shared<'_>, token: String) -> Result<(), ()> {
 }
 
 #[tauri::command]
-async fn pair_search(app: AppHandle, pairing: State<'_, Arc<Pairing>>) -> Result<(), String> {
-    pairing.search(app).await
+fn pair_search(app: AppHandle, pairing: State<'_, Arc<Pairing>>) {
+    pairing.search(app);
 }
 
 #[tauri::command]
@@ -95,6 +99,26 @@ async fn pair_send(pairing: State<'_, Arc<Pairing>>, code: String) -> Result<Vec
 #[tauri::command]
 fn pair_stop(pairing: State<'_, Arc<Pairing>>) {
     pairing.stop();
+}
+
+#[tauri::command]
+async fn receive_listen(app: AppHandle, receiving: State<'_, Arc<Receiving>>, ask: bool) -> Result<Waiting, String> {
+    receiving.listen(app, ask).await
+}
+
+#[tauri::command]
+fn receive_rest(receiving: State<'_, Arc<Receiving>>) {
+    receiving.rest();
+}
+
+#[tauri::command]
+fn receive_say(receiving: State<'_, Arc<Receiving>>, id: u32, line: String) {
+    receiving.say(id, line);
+}
+
+#[tauri::command]
+fn receive_hang_up(receiving: State<'_, Arc<Receiving>>, id: u32) {
+    receiving.hang_up(id);
 }
 
 #[tauri::command]
@@ -144,6 +168,7 @@ fn main() {
             let host = Arc::new(Host::new(&dir, ffmpeg, ports)?);
             app.manage(host.clone());
             app.manage(Arc::new(Pairing::default()));
+            app.manage(Arc::new(Receiving::default()));
             for listener in listeners {
                 let router = proxy::router(host.clone());
                 tauri::async_runtime::spawn(async move { axum::serve(listener, router).await });
@@ -153,7 +178,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop, update_check, update_install
+            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop,
+            receive_listen, receive_rest, receive_say, receive_hang_up, update_check, update_install
         ])
         .run(context)
         .expect("Coax could not start");

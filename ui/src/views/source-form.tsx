@@ -3,7 +3,7 @@ import { createStore, unwrap } from 'solid-js/store'
 import { Button } from '../components/brand'
 import { Choice, TextField, Toggle } from '../components/form'
 import type { Source, SourceState } from '../engine/types'
-import { call, saveSource, state } from '../store'
+import { allowed, call, guardedSources, saveSource, state } from '../store'
 
 const HOURS: [number, string][] = [[60, '1 h'], [180, '3 h'], [360, '6 h'], [720, '12 h'], [1440, '1 day'], [2880, '2 days'], [10080, '1 week']]
 /** The first choice follows the provider. */
@@ -41,6 +41,7 @@ export const SourceForm = (props: { source?: SourceState; brief?: boolean; onSav
     }
   }
   const reveal = async () => {
+    if (guardedSources().some((s) => s.id === form.id) && !(await allowed())) return
     const real = await call<Pick<Source, 'settings' | 'epgUrls'>>('source.reveal', { id: form.id })
     setForm({ settings: real.settings, epgUrls: real.epgUrls.length ? real.epgUrls : [''] })
   }

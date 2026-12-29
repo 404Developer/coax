@@ -2,11 +2,12 @@ import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch
 import { Loop } from './components/brand'
 import { Header, mouseBack } from './components/header'
 import { PairPrompt } from './components/pairing'
+import { PinPrompt } from './components/pin'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import {
-  arrival, back, background, details, dropPreview, go, loadArrived, main, modality, openGuide, openPlayer, pairCode, picking, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
+  arrival, back, background, clock, details, dropPreview, go, loadArrived, lockUp, main, modality, openGuide, openPlayer, pairCode, picking, pinAsk, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -16,6 +17,9 @@ import { Dock, Theatre } from './views/player'
 import { Search } from './views/search'
 import { Settings } from './views/settings'
 import { Intro, Welcome } from './views/welcome'
+
+/** Without a key press this long, and nothing playing, locked things close again. */
+const LEFT_ALONE_MS = 30 * 60_000
 
 const editing = () => document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'range'
 
@@ -35,7 +39,11 @@ export const App = () => {
   const [setup, setSetup] = createSignal(!state.providers.length)
   const [leaving, setLeaving] = createSignal(false)
 
+  let touched = Date.now()
+  createEffect(on(clock, () => { if (state.lock.open && !playing() && Date.now() - touched > LEFT_ALONE_MS) void lockUp() }, { defer: true }))
+
   const onKey = (event: KeyboardEvent) => {
+    touched = Date.now()
     const typing = editing()
     const action = actionOf(event, typing)
     if (!action) return
@@ -55,6 +63,7 @@ export const App = () => {
     // Layout changes under a resting mouse also fire move events.
     if (Math.abs(event.screenX - last[0]) + Math.abs(event.screenY - last[1]) < 4) return
     last = [event.screenX, event.screenY]
+    touched = Date.now()
     if (modality() !== 'pointer') { setModality('pointer'); dropPreview() }
   }
   /** The mouse's own Back button. */
@@ -88,7 +97,7 @@ export const App = () => {
   createEffect(on(arrival, (got) => { if (!got) return; setIntro(false); if (!setup()) loadArrived(got) }, { defer: true }))
   // New data can take away the very item the viewer was on.
   createEffect(on(revision, () => setTimeout(() => {
-    if (modality() === 'keys' && !setup() && !theatre() && !details() && !picking() && !editing()) resume()
+    if (modality() === 'keys' && !setup() && !theatre() && !details() && !picking() && !pinAsk() && !editing()) resume()
   }, 400), { defer: true }))
   createEffect(on(view, () => setTimeout(() => { if (!focused() && !editing()) focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`)) }, 400), { defer: true }))
 
@@ -132,6 +141,7 @@ export const App = () => {
   // Native remotes report Back outside the page's own key events.
   ;(window as unknown as { coaxAction?: (action: Action) => boolean }).coaxAction = (action) => {
     setModality('keys')
+    touched = Date.now()
     return (editing() && stopEditing(action)) || dispatch(action)
   }
 
@@ -169,6 +179,7 @@ export const App = () => {
           </div>
         </div>
       </Show>
+      <Show when={pinAsk()} keyed>{(ask) => <PinPrompt task={ask.task} done={ask.done} />}</Show>
       <Show when={pairCode()}>{(code) => <PairPrompt code={code()} />}</Show>
       <Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>
     </>

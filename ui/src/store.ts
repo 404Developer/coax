@@ -1,14 +1,13 @@
 import { batch, createSignal, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { now, type AppState, type Channel, type Prefs, type Progress, type Programme, type Source } from './engine/types'
+import { now, type AppState, type Category, type Channel, type Prefs, type Progress, type Programme, type Source } from './engine/types'
 import { follow, retrace, type Place } from './nav/trail'
-import type { CallerLine } from './pair'
 import type { Platform } from './platform'
 import { ConnectionLedger } from './playback/ledger'
 import { PlaybackManager, type Layout, type MainState, type PreviewState, type TileState } from './playback/manager'
 import { StreamFailure } from './engine/types'
 import { listed } from './format'
-import { PairDesk, type Arrival, type Code } from './pair'
+import { PairDesk, type Arrival, type CallerLine, type Code } from './pair'
 
 export type ViewName = 'home' | 'guide' | 'channels' | 'search' | 'saved' | 'settings'
 export interface Details { channel: Channel; programme?: Programme }
@@ -17,7 +16,7 @@ export let platform: Platform
 export let player: PlaybackManager
 
 const [state, setState] = createStore<AppState>({
-  providers: [], adapters: [], favourites: [], recents: [],
+  providers: [], adapters: [], favourites: [], recents: [], lock: { pin: false, open: false, on: [] },
   prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true },
 })
 const [main, setMain] = createStore<MainState>({} as MainState)
@@ -80,7 +79,10 @@ export async function start(loaded: Platform) {
   }
   player.onchange()
   await reload()
-  if (loaded.callers) answerCallers(loaded.callers)
+  if (loaded.callers) {
+    const own = answerCallers(loaded.callers)
+    document.addEventListener('visibilitychange', () => (document.hidden ? own.stop() : own.start()))
+  }
   setInterval(() => setClock(now()), 5000)
   setInterval(() => void refreshStale(), 60_000)
   // Channels and the guide come first.
@@ -196,27 +198,116 @@ export async function toggleFavourite(channel: Channel) {
   await reload()
 }
 
+// ---- the PIN ---------------------------------------------------------------
+
+export type PinTask = 'open' | 'new' | 'change' | 'off'
+/** The PIN prompt on screen, and who waits for its answer. */
+export const [pinAsk, setPinAsk] = createSignal<{ task: PinTask; done: (ok: boolean) => void } | null>(null)
+
+/** What was opened in Settings closes again on leaving it. */
+let closing = false
+
+/** Resolves to whether the viewer went through with it. */
+export function askPin(task: PinTask) {
+  // Native previews on Android would cover it.
+  dropPreview()
+  pinAsk()?.done(false)
+  return new Promise<boolean>((resolve) => setPinAsk({
+    task,
+    done: (ok) => {
+      setPinAsk(null)
+      closing ||= ok && view() === 'settings'
+      resolve(ok)
+    },
+  }))
+}
+
+/** Something is locked, and the PIN hasn't been given. */
+export const shutAway = () => state.lock.pin && !state.lock.open && state.lock.on.length > 0
+
+/** Sources that are locked, or have a locked category. */
+export const guardedSources = () => state.providers.filter((p) => state.lock.on.some((id) => id.split('|')[0] === p.id))
+
+/** Whether locked things may be used, asking for the PIN if need be. */
+export const allowed = async () => !shutAway() || askPin('open')
+
+export function leaveSettings() {
+  if (closing) void lockUp()
+  closing = false
+}
+
+export async function setLock(id: string, name: string, on: boolean) {
+  if (!state.lock.open && !(await askPin(state.lock.pin ? 'open' : 'new'))) return
+  closing = true
+  await call('lock.put', { id, on })
+  await reload()
+  say(on ? `${name} is locked. It closes when you leave Settings.` : `${name} is unlocked`)
+}
+
+/** Puts everything locked out of reach again, and stops what was playing of it. */
+export async function lockUp() {
+  if (!state.lock.open) return
+  closing = false
+  const on = document.hidden && platform.tv ? resting : tiles.map(channelOn).filter((c): c is Channel => !!c)
+  clearTimeout(zapTimer)
+  dropPreview()
+  lineup = []
+  batch(() => {
+    setDetails(null)
+    setPicking(null)
+    // Pages remember what was on them.
+    setTrail((all) => all.map(({ view }) => ({ view })))
+  })
+  await call('lock.shut')
+  const left = on.length ? await call<Channel[]>('cards', { ids: on.map((c) => c.id) }) : []
+  resting = left
+  if (on.length && !left.length) stopWatching()
+  else if (left.length < on.length) {
+    know(left)
+    setPlaying(left[0])
+    if (!document.hidden) void player.arrange(left.map(target), left[0].id)
+  }
+  await reload()
+}
+
+/** The way out: the PIN goes, and with it every source it guarded. */
+export async function forgetPin() {
+  await call('lock.forget')
+  await reload()
+  if (playing() && !state.providers.some((p) => p.id === playing()!.provider)) stopWatching()
+  say('The PIN is gone')
+}
+
+/** The category behind an entry in a list, once the PIN is given. For a whole source that is its first one. */
+export async function openCategory(category: Category): Promise<Category | null> {
+  if (!category.shut) return category
+  if (!(await allowed())) return null
+  const all = await call<Category[]>('categories')
+  return all.find((c) => (category.whole ? c.provider === category.provider && !c.hidden : c.id === category.id)) ?? null
+}
+
 // ---- pairing with a computer -------------------------------------------------
 
-/** On a TV: the code to show while a computer is pairing. */
+/** The code to show while a computer is sending its sources here. */
 export const [pairCode, setPairCode] = createSignal<Code | null>(null)
 /** Sources a computer has just sent. */
 export const [arrival, setArrival] = createSignal<{ sources: Arrival[]; computer: string } | null>(null)
 let desk: PairDesk | undefined
 export const dismissPairing = () => desk?.dismiss()
 
-function answerCallers(line: CallerLine) {
+/** A TV does this all the time, a computer while the viewer asks for sources. */
+export function answerCallers(line: CallerLine) {
   const own = desk = new PairDesk(line, call)
   own.oncode = setPairCode
   own.onarrival = (sources, computer) => void reload().then(() => setArrival({ sources, computer }))
   own.start()
-  document.addEventListener('visibilitychange', () => (document.hidden ? own.stop() : own.start()))
+  return own
 }
 
 /** Loads what is new about them while the viewer carries on. */
 export function loadArrived({ sources, computer }: { sources: Arrival[]; computer: string }) {
   const changed = sources.filter((s) => s.playlistChanged || s.guideChanged)
-  say(changed.length ? `Got ${listed(changed.map((s) => s.name))} from ${computer}. Channels are loading.` : `This TV already has everything from ${computer}.`)
+  say(changed.length ? `Got ${listed(changed.map((s) => s.name))} from ${computer}. Channels are loading.` : `This ${platform.tv ? 'TV' : 'computer'} already has everything from ${computer}.`)
   for (const s of changed) void refresh(s.id, { playlist: s.playlistChanged, guide: s.guideChanged }).catch(() => {})
 }
 
@@ -273,14 +364,16 @@ let zapTimer: ReturnType<typeof setTimeout>
 /** A TV app in the background gives its streams back, and picks up on return. */
 export function background(hidden: boolean) {
   dropPreview()
+  if (!platform.tv) return
   const channel = playing()
-  if (!platform.tv || !channel) return
   if (hidden) {
-    resting = tiles.map(channelOn).filter((c): c is Channel => !!c)
-    void player.stop()
-  } else {
+    resting = channel ? tiles.map(channelOn).filter((c): c is Channel => !!c) : []
+    if (channel) void player.stop()
+  } else if (channel) {
     void player.arrange((resting.length ? resting : [channel]).map(target), channel.id)
   }
+  // Whoever turns the TV on next may be somebody else.
+  if (hidden) void lockUp()
 }
 let resting: Channel[] = []
 

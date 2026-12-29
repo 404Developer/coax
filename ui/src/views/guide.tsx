@@ -6,7 +6,7 @@ import { PreviewNote } from '../components/stage'
 import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
 import { onAction, pressOrHold } from '../nav/keys'
-import { call, clock, details, dropPreview, go, modality, platform, preview, recall, revision, setDetails, setViewArg, state, theatre, viewArg, wantPreview, watch } from '../store'
+import { call, clock, details, dropPreview, go, modality, openCategory, platform, preview, recall, revision, setDetails, setViewArg, shutAway, state, theatre, viewArg, wantPreview, watch } from '../store'
 import { steady } from '../steady'
 
 const HALF = 1800
@@ -40,7 +40,13 @@ export const Guide = () => {
   const [options, setOptions] = createSignal(false)
   const [size, setSize] = createSignal({ rows: 6, minutes: 120 })
   const [active, setActive] = createSignal(false)
-  const [categories] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
+  const [categories, { refetch }] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
+
+  // A category that has been locked again makes way for the rest.
+  createEffect(() => {
+    const id = filter().group
+    if (id && categories.latest && !categories.latest.some((c) => c.id === id && !c.shut)) setFilter({ name: 'All channels' })
+  })
 
   const measure = () => {
     const unit = parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -251,7 +257,7 @@ export const Guide = () => {
         onFocus={() => setActive(true)} onBlur={() => { setActive(false); ok.cancel() }} onKeyUp={(e) => { if (e.key === 'Enter') ok.up(e.timeStamp) }} onWheel={onWheel}
       >
         <Show when={total() !== null} fallback={<div class="centre"><Loop /></div>}>
-          <Show when={total()} fallback={<div class="centre centre--text"><p>{filter().list ? 'Save some channels and they appear here.' : 'No channels with guide data in this category.'}</p></div>}>
+          <Show when={total()} fallback={<div class="centre centre--text"><p>{shutAway() && !filter().group ? 'Nothing to show without the PIN. Open Categories to type it.' : filter().list ? 'Save some channels and they appear here.' : 'No channels with guide data in this category.'}</p></div>}>
             <For each={visible()}>
               {(index) => (
                 <div class="guide__row" classList={{ 'is-current': index === row() }}>
@@ -293,6 +299,13 @@ export const Guide = () => {
       <Show when={options()}>
         <Options
           categories={(categories.latest ?? []).filter((c) => !c.hidden)} current={filter().group ?? filter().list ?? ''} guided={guided()} onGuided={setGuided}
+          onLocked={async (entry) => {
+            const c = await openCategory(entry)
+            if (!c) return
+            await refetch()
+            batch(() => { setFilter({ group: c.id, name: c.name }); setRow(0); setTop(0); setOptions(false) })
+            focus(grid)
+          }}
           onPick={(next) => { batch(() => { setFilter(next); setRow(0); setTop(0); setOptions(false) }); focus(grid) }}
           onClose={() => { setOptions(false); focus(grid) }}
         />
@@ -307,6 +320,7 @@ const Options = (props: {
   guided: boolean
   onGuided: (value: boolean) => void
   onPick: (filter: Filter) => void
+  onLocked: (category: Category) => void
   onClose: () => void
 }) => {
   let root!: HTMLDivElement
@@ -323,7 +337,7 @@ const Options = (props: {
         <button type="button" class="side__item" classList={{ 'is-active': !props.current }} data-f onClick={() => props.onPick({ name: 'All channels' })}>All channels</button>
         <button type="button" class="side__item" classList={{ 'is-active': props.current === 'favourites' }} data-f onClick={() => props.onPick({ list: 'favourites', name: 'Saved channels' })}>Saved channels</button>
         <For each={props.categories}>
-          {(c) => <button type="button" class="side__item" classList={{ 'is-active': props.current === c.id }} data-f onClick={() => props.onPick({ group: c.id, name: c.name })}><span>{c.name}</span><i>{count(c.count)}</i></button>}
+          {(c) => <button type="button" class="side__item" classList={{ 'is-active': props.current === c.id }} data-f onClick={() => (c.shut ? props.onLocked(c) : props.onPick({ group: c.id, name: c.name }))}><span>{c.name}</span><i>{c.shut ? <Icon name="lock" /> : count(c.count)}</i></button>}
         </For>
       </div>
     </div>

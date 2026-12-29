@@ -43,7 +43,11 @@ export async function attach(port, match = () => true) {
       logs.push(`exception: ${d.exception?.description ?? `${d.text} ${d.exception?.value ?? d.exception?.className ?? ''} at ${d.url ?? ''}:${d.lineNumber}:${d.columnNumber}`}`)
     }
   }
+  // Without this a scenario whose app has gone would wait for ever.
+  const lost = () => new Error('The app closed its connection')
+  socket.onclose = () => { for (const { fail } of waiting.values()) fail(lost()); waiting.clear() }
   const send = (method, params = {}) => new Promise((ok, fail) => {
+    if (socket.readyState > WebSocket.OPEN) return fail(lost())
     const id = next++
     waiting.set(id, { ok, fail })
     socket.send(JSON.stringify({ id, method, params }))

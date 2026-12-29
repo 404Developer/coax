@@ -1,14 +1,13 @@
 # What was tested
 
 Version 0.3.1, 29 December 2026, on one Windows 11 PC, and the Mac app on one
-M3 Pro with macOS 27.2. The Mac app and the updates were tested while the
-number was still 0.4.0. **No physical TV has been tested properly yet.** The LG
+M3 Pro with macOS 27.2. The updates were tested while the number was still 0.4.0. **No physical TV has been tested properly yet.** The LG
 app has played with sound on one.
 
 | | Tested on | Not tested |
 | --- | --- | --- |
 | Windows | The app, and the new installer: install, update, reinstall, an older version over a newer one, removal with and without the saved data, and its silent modes, Windows 11 | Windows 10, other graphics cards, the installer on screens scaled above 100% |
-| Mac | The app, driven end to end with an invisible, muted window, macOS 27 on Apple silicon | Sound by ear, full screen, older versions of macOS, Intel Macs, pairing with a device elsewhere on the network, installing from the disk image |
+| Mac | The app, driven end to end with an invisible, muted window, macOS 27 on Apple silicon | Sound by ear, full screen, older versions of macOS, Intel Macs, installing from the disk image |
 | Android TV | Android 14 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.2.0 and started. (0.2.0 was tested on Android 16.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
 
@@ -17,17 +16,18 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 62 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+- **Core, 69 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data,
-  pairing with right, wrong and tampered codes, finding the login in playlist and channel links, and
-  reading a provider's account page.
+  pairing with right, wrong and tampered codes, finding the login in playlist and channel links,
+  reading a provider's account page, and the PIN: a locked channel is looked for in all 13 places one can
+  turn up, and guessing, changing, removing and forgetting the PIN are tried.
 - **Playback, remote, Back, pairing, plan dates and version numbers, 58 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
-- **Windows host, 6 tests:** nothing private on disk in plain text, damaged files rejected, conversion
+- **Windows host, 7 tests:** nothing private on disk in plain text, damaged files rejected, conversion
   rules, streams spread over the proxy's ports,
-  finding TVs and talking to them.
+  finding devices and knowing them from anything else that answers.
 
 ## The apps, driven end to end
 
@@ -54,22 +54,26 @@ extra ones as real services do.
 | A mistyped guide link is explained, and correcting it works | Pass | Pass | Pass | Pass |
 | Filling in a form with only the remote | Edited directly | Pass, with the on-screen keyboard open | Pass | Pass |
 | Pairing: found without typing an address, a wrong code, declining on the TV, pairing again, cancelling on the computer; links stay masked on the TV | Pass, with the webOS files | Pass, with the Windows app | Pass, with the Windows app | Pass, with the Windows app |
+| Sending to another computer, both ways round: from a Mac to a Windows PC and back, a wrong code, declining, and two Windows PCs before and after it is allowed. Two copies of the app on one computer play the parts | Pass | A TV | A TV | A TV |
+| The PIN: choosing one by number keys and by arrows, a locked category and a locked source, wrong PINs, locking again while a locked channel plays, number keys, restarting, half an hour unused, and a forgotten PIN | Pass | Pass, also after leaving the app | Pass, also after leaving the app | Pass, without video |
 | 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
 
-The Mac app passes the same scenarios, with 8 channels at once and 100,015 channels loaded in 0.3 s. The one
-about the plan is newer and hasn't run there yet. Three differ there: the title bar is only checked for its layout and the place of the system's buttons, the
-mouse's Back button is a page event, and sound means that an unmuted track was accepted, since Safari's
-engine doesn't count decoded sound. Dolby Digital and HEVC play without converting.
+The Mac app passes the same scenarios, with 8 channels at once and 100,015 channels loaded in 0.4 s.
+Three differ there: the title bar is only checked for its layout and the place of the system's buttons,
+the mouse's Back button is a page event, and sound means that an unmuted track was accepted, since
+Safari's engine doesn't count decoded sound. Dolby Digital and HEVC play without converting.
 
-## Pairing between two machines
+## Sending between two machines
 
-The Windows app also paired with the webOS service running on a Mac on the same network: the code
-appeared 1.5 seconds after the click, and Windows needed no firewall rule.
+The Windows app and the Mac app sent sources to each other over a home network, both ways. The code
+appeared about 1.5 seconds after the click from Windows to the Mac, and after 2.3 seconds the other way.
+Windows didn't ask about its firewall and got no new rule. The Windows app also paired with the webOS
+service running on that Mac.
 
-Not tested: a physical TV of either kind. An emulator can't be reached from the network, so the Android
-test carries the computer's calls in to it. On LG TVs the open question is whether webOS lets an app's
-service hear them.
+Not tested: two real Windows PCs, where Windows has to ask, two real Macs, and a physical TV of either
+kind. An emulator can't be reached from the network, so the Android test carries the computer's calls in
+to it. On LG TVs the open question is whether webOS lets an app's service hear them.
 
 ## Updating from inside the app
 
@@ -114,8 +118,8 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 ## Known limits
 
 - **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
-- **Pairing:** copies sources once. Later changes need pairing again. Favourites and hidden categories
-  aren't copied. Networks that keep devices apart, such as guest Wi-Fi, stop it.
+- **Sending sources:** copies them once. Later changes need sending again. Favourites, hidden categories, locks and
+  the PIN aren't copied. TVs only receive. Networks that keep devices apart, such as guest Wi-Fi, stop it.
 - **Windows and Mac:** converting uses the processor, with Apple's own encoder on a Mac. Interlaced H.264 isn't deinterlaced unless it is converted.
 - **Multiview:** eight channels were tested with 720p demo streams on one PC, not with a real service.
   Full HD channels need more bandwidth and a stronger graphics card.

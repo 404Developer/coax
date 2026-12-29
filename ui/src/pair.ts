@@ -1,13 +1,13 @@
-// Pairing: a computer finds the TV, the TV shows a code, the viewer types it on
-// the computer, and its sources arrive here. The messages are described in
-// apps/desktop/src/pair.rs, the protection in crates/coax-core/src/pair.rs.
+// Pairing: a computer finds a TV or another computer, that one shows a code, the
+// viewer types it on the first, and its sources arrive. The messages are described
+// in apps/desktop/src/pair.rs, the protection in crates/coax-core/src/pair.rs.
 
-// ---- on the computer -------------------------------------------------------
+// ---- on the computer that sends ----------------------------------------------
 
-export interface Tv { id: string; name: string; address: string }
+export interface Device { id: string; name: string; address: string; computer: boolean }
 
 export class PairProblem extends Error {
-  /** The code was wrong, and the TV shows another one. */
+  /** The code was wrong, and the other screen shows a new one. */
   wrong: boolean
   constructor(message: string, wrong = false) {
     super(message)
@@ -15,22 +15,22 @@ export class PairProblem extends Error {
   }
 }
 
-/** Finds TVs and hands them this computer's sources. */
-export interface TvFinder {
-  /** Looks until `stop`. `ended` means that TV hung up by itself. */
-  search(found: (tv: Tv) => void, ended: (id: string) => void): Promise<void>
-  /** Resolves once the TV shows a code. */
+/** Finds other devices and hands them this computer's sources. */
+export interface DeviceFinder {
+  /** Looks until `stop`. `ended` means that device hung up by itself, `problem` that nothing can be found. */
+  search(on: { found: (device: Device) => void; ended: (id: string) => void; problem: (message: string) => void }): Promise<void>
+  /** Resolves once the device shows a code. */
   connect(id: string): Promise<void>
-  /** Resolves with the names of the sources the TV has taken. */
+  /** Resolves with the names of the sources the device has taken. */
   send(code: string): Promise<string[]>
   stop(): void
 }
 
-// ---- on the TV -------------------------------------------------------------
+// ---- on the TV or computer that receives -------------------------------------
 
 export interface CallerEvent { type: 'line' | 'close'; id: number; line?: string }
 
-/** How the TV's own shell carries lines to and from computers that call. */
+/** How the app's own shell carries lines to and from computers that call. */
 export interface CallerLine {
   listen(on: (event: CallerEvent) => void): void
   rest(): void
@@ -38,6 +38,14 @@ export interface CallerLine {
   /** Hangs up, after anything already sent. */
   close(id: number): void
 }
+
+/** On a computer, which only listens while the viewer asks for it. */
+export interface Receiver extends CallerLine {
+  /** Starts. `ask` also lets other Windows PCs find this one, which Windows asks the viewer about. */
+  begin(ask: boolean, problem: (message: string) => void): Promise<Waiting>
+}
+/** `name` is what the other computer calls this one. */
+export interface Waiting { name: string; mustAsk: boolean }
 
 export interface Code { computer: string; code: string; wrong: boolean }
 export interface Arrival { id: string; name: string; playlistChanged: boolean; guideChanged: boolean }
@@ -48,7 +56,7 @@ const MOST_WRONG = 5
 const LOCKED_MS = 10 * 60_000
 const CODE_MS = 5 * 60_000
 
-/** The TV's side of a conversation. One computer at a time. */
+/** The receiving side of a conversation. One computer at a time. */
 export class PairDesk {
   /** What to show, or null. */
   oncode: (code: Code | null) => void = () => {}

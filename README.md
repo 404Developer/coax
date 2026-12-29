@@ -14,7 +14,8 @@ links, and it isn't tied to any provider.
 - **Connection limits per source**, so previews never use up the streams your plan allows
 - **Search** across channels and the next 24 hours of programmes
 - **Several sources at once**, each with its own guide links, refresh times and limits
-- **Pair a TV** to copy your sources from the computer, with no typing on the remote
+- **Send your sources** to a TV or another computer, with no typing there
+- **PIN lock** for whole sources or single categories
 
 ![Multiview, with eight channels playing and a ring around the one you hear](docs/images/multiview.jpg)
 
@@ -38,7 +39,7 @@ installer isn't signed with a paid certificate, so Windows may say it protected 
 
 Open `Coax_*_aarch64.dmg` and drag Coax to **Applications**. The app isn't notarised by Apple yet, so macOS
 stops it the first time: open **System Settings > Privacy & Security** and choose **Open Anyway**. When you
-first pair a TV, allow Coax to find devices on your local network.
+first copy sources to or from another device, allow Coax to find devices on your local network.
 
 ### Android TV and Google TV (Android 7 or newer)
 
@@ -84,17 +85,52 @@ file has no end date to show.
 Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
 logs and error messages. [How that works](docs/architecture.md#private-links).
 
-### Copy sources to a TV
+### Copy sources to a TV or another computer
 
 ![The TV showing a six-digit code to type on the computer](docs/images/pair-tv.jpg)
 
-1. Open Coax on the TV. Any screen will do.
-2. On the computer, open **Settings > Sources** and choose **Pair a TV**.
-3. The TV shows a six-digit code. Type it on the computer.
+1. On a TV, open Coax. Any screen will do. On a computer, open **Settings > Sources** and choose
+   **Get from a computer**. A new Coax has that button on its first screen, too.
+2. On the computer that has the sources, open **Settings > Sources**, choose **Send to a device** and
+   pick the other one.
+3. The other one shows a six-digit code. Type it where the sources are.
 
-The TV then loads the channels by itself. Both need to be on the same network, and to run versions of
-Coax that have pairing. Later changes aren't sent by themselves: pair again and the TV's copy is
-updated. Sources you added on the TV stay. [How links are protected on the way](docs/architecture.md#pairing).
+It then loads the channels by itself. Windows and Mac can send to each other both ways. TVs only receive.
+
+![Choosing between a TV and a laptop to send the sources to](docs/images/send.png)
+
+**From one Windows PC to another,** also choose **Let Windows PCs find this one** on the PC that gets the
+sources. Windows asks once whether to allow that, which can need an administrator.
+
+Both devices need to be on the same network. Copying to a computer needs Coax 0.3.1 or newer on both.
+Later changes aren't sent by themselves: send again and the copy is updated. Sources that were added on
+the other device stay. [How links are protected on the way](docs/architecture.md#pairing).
+
+## Lock with a PIN
+
+![The PIN prompt over the channel list, where one category has a lock](docs/images/pin.jpg)
+
+- **A whole source:** in **Settings > Sources**, choose **Lock** below it.
+- **One category:** in **Settings > Categories**, choose **Lock** beside it.
+
+The first time, Coax asks you to choose a PIN with 4 digits. That one PIN covers everything you lock on
+this device. Locked channels stay out of Home, the guide, search, previews, your saved channels and the
+channel numbers. In the lists you see a locked category, or the name of a locked source, with a padlock:
+choose it and type the PIN.
+
+The PIN opens everything at once. It all closes again when you press the padlock in the top bar, close
+Coax or put the TV on something else, or leave Coax alone for 30 minutes with nothing playing. If you
+typed the PIN in Settings, it closes when you leave Settings.
+
+- After 5 wrong PINs in a row, each further try has to wait a minute.
+- **Forgotten it?** in the prompt removes the PIN, and with it every source that has something locked in
+  it. You then add those sources again.
+- A lock goes by the category's name. If your provider renames a category, lock it again. Locking the
+  whole source avoids that.
+- Locks and the PIN stay on the device. After sending your sources to another one, set a PIN there too.
+
+The PIN keeps others in the house out of those channels. It is no protection from someone who can read
+the device's files.
 
 ## Updates
 

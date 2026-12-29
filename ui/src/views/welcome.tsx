@@ -4,6 +4,7 @@ import { count } from '../format'
 import { focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { arrival, go, platform, refresh, work } from '../store'
+import { ReceivePanel } from './pair'
 import { SourceForm } from './source-form'
 
 /** The brand film. Any key or click skips it. */
@@ -23,9 +24,21 @@ export const Intro = (props: { onDone: () => void }) => {
 /** First run: one form, then watch the import happen. */
 export const Welcome = (props: { onDone: () => void }) => {
   let root!: HTMLDivElement
+  let form!: HTMLDivElement
   const [id, setId] = createSignal<string | null>(null)
   const [error, setError] = createSignal('')
-  onMount(() => focusFirst(root))
+  const [getting, setGetting] = createSignal(false)
+  const show = (receive: boolean) => {
+    setGetting(receive)
+    queueMicrotask(() => focusFirst(form))
+  }
+  onMount(() => focusFirst(form))
+  // Back here would close Coax.
+  onCleanup(onAction((action) => {
+    if (action !== 'back' || !getting()) return false
+    show(false)
+    return true
+  }, 4))
   const progress = () => (id() ? work[id()!] : null)
   let left = false
   onCleanup(() => { left = true })
@@ -60,11 +73,15 @@ export const Welcome = (props: { onDone: () => void }) => {
         <h1>Bring your own channels.</h1>
         <p>Coax turns the playlist and guide you already have into live TV that’s easy to browse. Add as many sources as you like.</p>
         <Show when={platform.callers}>
-          <p class="welcome__pair"><b>Coax on your computer too?</b> Skip the typing: open Settings there and choose Pair a TV.</p>
+          <p class="welcome__pair"><b>Coax on your computer too?</b> Skip the typing: open Settings there and choose Send to a device.</p>
+        </Show>
+        <Show when={platform.receiver && !getting() && !id()}>
+          <p class="welcome__pair"><b>Coax on another computer?</b> Copy its sources instead of typing them.</p>
+          <Button label="Get from a computer" icon="computer" onPress={() => show(true)} />
         </Show>
       </div>
-      <div class="welcome__main" data-scroll="y">
-        <Show when={id()} fallback={<SourceForm brief onSaved={(saved) => void load([saved])} />}>
+      <div class="welcome__main" data-scroll="y" ref={form}>
+        <Show when={id()} fallback={getting() ? <ReceivePanel onClose={() => show(false)} /> : <SourceForm brief onSaved={(saved) => void load([saved])} />}>
           <div class="welcome__work">
             <Show when={!error()} fallback={
               <>

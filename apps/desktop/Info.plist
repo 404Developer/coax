@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Coax looks for your TV when you pair one, and plays sources on your own network.</string>
+  <string>Coax looks for your TV or other computer when you copy sources between them, and plays sources on your own network.</string>
   <!-- Channel logos come from wherever a playlist says, often without TLS. -->
   <key>NSAppTransportSecurity</key>
   <dict>

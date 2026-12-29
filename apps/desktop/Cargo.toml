@@ -22,7 +22,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["n
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "sync", "time", "io-util"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 tokio-stream = "0.1"
-futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink"] }
 bytes = "1"
 # The system's own TLS, so no C toolchain is needed and its certificates apply.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "stream", "system-proxy"] }

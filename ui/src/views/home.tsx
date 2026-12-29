@@ -3,10 +3,11 @@ import type { Channel, HomeRow } from '../engine/types'
 import { Art } from '../components/art'
 import { Button, Loop, Meter, Tags } from '../components/brand'
 import { Row } from '../components/card'
+import { Locked } from '../components/pin'
 import { PreviewNote } from '../components/stage'
 import { headline, left, progress, span, time } from '../format'
 import { focused, focusFirst, lastUsed, settle } from '../nav/focus'
-import { call, clock, dropPreview, go, modality, preview, recall, revision, setDetails, theatre, toggleFavourite, wantPreview, watch } from '../store'
+import { call, clock, dropPreview, go, modality, preview, recall, revision, setDetails, state, theatre, toggleFavourite, wantPreview, watch } from '../store'
 import { steady } from '../steady'
 
 const region = () => (navigator.language.split('-')[1] ?? '').toUpperCase()
@@ -38,6 +39,7 @@ export const Home = () => {
     }
   })
   const [picked, setPicked] = createSignal<Channel | null>(before?.picked ?? null)
+  createEffect(on(() => state.lock.open, () => setPicked(null), { defer: true }))
   const [turn, setTurn] = createSignal(before?.turn ?? 0)
   const [top, setTop] = createSignal(before ? (before.top.at + before.top.by) * 37 * unit() : 0)
   const [scrolled, setScrolled] = createSignal(false)
@@ -119,7 +121,7 @@ export const Home = () => {
       </div>
       <div class="rows" data-scroll="y" data-align="start" ref={rows} onScroll={track}>
         <Show when={home.latest} fallback={<div class="centre"><Loop /></div>}>
-          <For each={home.latest!.rows}>
+          <For each={home.latest!.rows} fallback={<div class="centre centre--text"><Locked /></div>}>
             {(row, i) => <Row row={row} near={near(i())} onFocus={pick} default={i() === 0} onAll={row.group ? () => go('channels', row.group) : undefined} />}
           </For>
         </Show>

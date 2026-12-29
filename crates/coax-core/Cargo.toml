@@ -16,3 +16,5 @@ rand_core = { version = "0.6", default-features = false }
 spake2 = { version = "0.4", default-features = false }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 rustc-hash = "2"
+# The version pairing brings in already.
+sha2 = { version = "0.10", default-features = false }

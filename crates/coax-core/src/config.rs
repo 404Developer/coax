@@ -2,6 +2,7 @@
 //! encrypted blob, because it holds private links.
 
 use crate::account::Account;
+use crate::lock::Pin;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -119,4 +120,8 @@ pub struct Config {
     pub favourites: Vec<String>,
     pub recents: Vec<String>,
     pub status: BTreeMap<String, Status>,
+    pub pin: Option<Pin>,
+    /// What the PIN covers: source ids, and group ids as `categories` gives them.
+    /// Not part of a source, so that sending or saving one can't drop its lock.
+    pub locks: Vec<String>,
 }

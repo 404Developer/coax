@@ -416,7 +416,7 @@ Function FinishPage
   ${Else}
     !insertmacro Text 0 0 ${PAGE_W} 40 "${PRODUCTNAME} is ready" $FontTitle ${CREAM} $Title
   ${EndIf}
-  !insertmacro Text 0 46 ${PAGE_W} 80 "To copy your sources to a TV, open Settings > Sources and choose Pair a TV." $FontText ${QUIET} $4
+  !insertmacro Text 0 46 ${PAGE_W} 80 "To copy your sources to a TV or another computer, open Settings > Sources and choose Send to a device." $FontText ${QUIET} $4
   !insertmacro Button 0 212 130 "Open ${PRODUCTNAME}" ${INK} ${COPPER} GoOn $R5
   !insertmacro Button 142 212 100 "Close" ${CREAM} ${PANEL} JustClose $R6
   ${NSD_SetFocus} $R5

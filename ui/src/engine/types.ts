@@ -44,6 +44,11 @@ export interface Category {
   count: number
   hidden: boolean
   pinned: boolean
+  locked: boolean
+  /** Out of reach until the PIN is given. */
+  shut: boolean
+  /** Stands for a whole locked source, whose categories stay secret. */
+  whole?: boolean
 }
 
 export interface Field {
@@ -117,6 +122,8 @@ export interface AppState {
   prefs: Prefs
   favourites: string[]
   recents: string[]
+  /** `on` holds the ids of locked sources and categories. */
+  lock: { pin: boolean; open: boolean; on: string[] }
 }
 
 export interface Filter {

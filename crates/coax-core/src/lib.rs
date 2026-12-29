@@ -13,6 +13,7 @@ pub mod failure;
 pub mod guide;
 pub mod hls;
 pub mod inflate;
+pub mod lock;
 pub mod m3u;
 pub mod matcher;
 pub mod names;

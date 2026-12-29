@@ -6,13 +6,13 @@ import { ago, count, plan } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { mac } from '../platform/mac'
-import { call, checkUpdates, clock, installUpdate, modality, platform, recall, refresh, reload, revision, say, setPrefs, state, update, work } from '../store'
+import { allowed, arrival, askPin, call, checkUpdates, clock, guardedSources, installUpdate, leaveSettings, modality, platform, recall, refresh, reload, revision, say, setLock, setPrefs, state, update, work } from '../store'
 import { steady } from '../steady'
-import { PairPanel } from './pair'
+import { ReceivePanel, SendPanel } from './pair'
 import { SourceForm } from './source-form'
 
-type Section = 'sources' | 'viewing' | 'categories' | 'about'
-const SECTIONS: [Section, string][] = [['sources', 'Sources'], ['viewing', 'Viewing'], ['categories', 'Categories'], ['about', 'About Coax']]
+type Section = 'sources' | 'viewing' | 'categories' | 'lock' | 'about'
+const SECTIONS: [Section, string][] = [['sources', 'Sources'], ['viewing', 'Viewing'], ['categories', 'Categories'], ['lock', 'PIN lock'], ['about', 'About Coax']]
 
 /** What Back restores. */
 interface Memory { section: Section }
@@ -23,6 +23,7 @@ export const Settings = () => {
   const before: Memory | undefined = recall<Memory>('settings', () => ({ section: section() }))
   const [section, setSection] = createSignal<Section>(before?.section ?? 'sources')
   onMount(() => focus(side.querySelector<HTMLElement>('.is-active')))
+  onCleanup(leaveSettings)
   onCleanup(onAction((action) => {
     if (action !== 'back' || modality() !== 'keys' || !body.contains(document.activeElement)) return false
     return focus(side.querySelector<HTMLElement>('.is-active'))
@@ -36,6 +37,7 @@ export const Settings = () => {
         <Show when={section() === 'sources'}><Sources /></Show>
         <Show when={section() === 'viewing'}><Viewing /></Show>
         <Show when={section() === 'categories'}><Categories /></Show>
+        <Show when={section() === 'lock'}><Locks /></Show>
         <Show when={section() === 'about'}><About /></Show>
       </div>
     </div>
@@ -44,9 +46,11 @@ export const Settings = () => {
 
 const Sources = () => {
   let root!: HTMLDivElement
-  const [editing, setEditing] = createSignal<SourceState | 'new' | 'pair' | null>(null)
+  const [editing, setEditing] = createSignal<SourceState | 'new' | 'send' | 'get' | null>(null)
   const [removing, setRemoving] = createSignal<string | null>(null)
   createEffect(on(editing, () => queueMicrotask(() => focusFirst(root)), { defer: true }))
+  // The list shows them loading.
+  createEffect(on(arrival, () => { if (editing() === 'get') setEditing(null) }, { defer: true }))
   onCleanup(onAction((action) => {
     if (action !== 'back' || !editing()) return false
     setEditing(null)
@@ -55,6 +59,9 @@ const Sources = () => {
   const update = (id: string, what: { playlist: boolean; guide: boolean }) => {
     refresh(id, what).then(() => say('Source updated'), (error) => say(typeof error === 'string' ? error : (error as Error).message))
   }
+  const locked = (id: string) => state.lock.on.includes(id)
+  /** Does it at once, or after the PIN where that is needed. */
+  const change = async (needed: boolean, act: () => void) => { if (!needed || (await allowed())) act() }
   return (
     <div ref={root}>
       <Show when={editing()} fallback={
@@ -78,25 +85,27 @@ const Sources = () => {
                 <Show when={s.status.epgError}><p class="form__error">Guide: {s.status.epgError}</p></Show>
                 <div class="buttons" data-nav="row">
                   <Button label="Refresh now" disabled={!!work[s.id]} onPress={() => update(s.id, { playlist: true, guide: true })} />
-                  <Button label="Edit" onPress={() => setEditing(s)} />
-                  <Button label={s.enabled ? 'Turn off' : 'Turn on'} onPress={() => void call('source.save', { source: { ...s, enabled: !s.enabled } }).then(reload)} />
-                  <Button label={removing() === s.id ? 'Remove for good' : 'Remove'} active={removing() === s.id} onPress={() => {
+                  <Button label="Edit" onPress={() => void change(locked(s.id), () => setEditing(s))} />
+                  <Button label={locked(s.id) ? 'Locked' : 'Lock'} icon={locked(s.id) ? 'lock' : undefined} active={locked(s.id)} onPress={() => void setLock(s.id, s.name, !locked(s.id))} />
+                  <Button label={s.enabled ? 'Turn off' : 'Turn on'} onPress={() => void change(locked(s.id), () => void call('source.save', { source: { ...s, enabled: !s.enabled } }).then(reload))} />
+                  <Button label={removing() === s.id ? 'Remove for good' : 'Remove'} active={removing() === s.id} onPress={() => void change(guardedSources().includes(s), () => {
                     if (removing() !== s.id) return void setRemoving(s.id)
                     void call('source.remove', { id: s.id }).then(reload).then(() => focusFirst(root))
-                  }} />
+                  })} />
                 </div>
               </div>
             )}
           </For>
           <div class="buttons" data-nav="row">
             <Button label="Add source" icon="plus" kind="primary" onPress={() => setEditing('new')} />
-            <Show when={platform.finder && state.providers.some((s) => s.enabled)}><Button label="Pair a TV" icon="tv" onPress={() => setEditing('pair')} /></Show>
+            <Show when={platform.finder && state.providers.some((s) => s.enabled)}><Button label="Send to a device" icon="tv" onPress={() => void allowed().then((ok) => { if (ok) setEditing('send') })} /></Show>
+            <Show when={platform.receiver}><Button label="Get from a computer" icon="computer" onPress={() => setEditing('get')} /></Show>
           </div>
-          <Show when={platform.callers}><p class="quiet source__pair">To copy sources from Coax on your computer, open Settings there and choose Pair a TV.</p></Show>
+          <Show when={platform.callers}><p class="quiet source__pair">To copy sources from Coax on your computer, open Settings there and choose Send to a device.</p></Show>
         </>
       }>
         {(target) => (
-          <Show when={target() !== 'pair'} fallback={<PairPanel onClose={() => setEditing(null)} />}>
+          <Show when={target() !== 'send' && target() !== 'get'} fallback={target() === 'send' ? <SendPanel onClose={() => setEditing(null)} /> : <ReceivePanel onClose={() => setEditing(null)} />}>
             <h1 class="page__title">{target() === 'new' ? 'Add a source' : `Edit ${(target() as SourceState).name}`}</h1>
             <SourceForm
               source={target() === 'new' ? undefined : (target() as SourceState)} onCancel={() => setEditing(null)}
@@ -129,21 +138,56 @@ const Categories = () => {
     await setPrefs({ [key]: on ? [...rest, id] : rest })
     await refetch()
   }
-  const everything = (hide: boolean) => void setPrefs({ hiddenGroups: hide ? (all() ?? []).map((c) => c.id) : [] })
+  const everything = (hide: boolean) => {
+    // Those of a locked source aren't in this list, so they stay as they are.
+    const away = (all() ?? []).filter((c) => c.whole).map((c) => c.id)
+    const kept = state.prefs.hiddenGroups.filter((g) => away.includes(g.split('|')[0]))
+    void setPrefs({ hiddenGroups: hide ? [...kept, ...(all() ?? []).filter((c) => !c.whole).map((c) => c.id)] : kept })
+  }
   return (
     <div class="form">
       <h1 class="page__title">Categories</h1>
-      <p class="quiet">Hidden categories disappear from Home, the guide and search. Pinned ones become the rows on Home, in the order you pin them.</p>
+      <p class="quiet">Hidden categories disappear from Home, the guide and search. Those you add to Home become its rows, in the order you add them. Locked ones need your PIN.</p>
       <div class="buttons" data-nav="row"><Button label="Show all" onPress={() => everything(false)} /><Button label="Hide all" onPress={() => everything(true)} /></div>
       <For each={all.latest}>
         {(c) => (
           <div class="setrow" data-nav="row">
-            <span>{c.name}<small>{count(c.count)} {c.count === 1 ? 'channel' : 'channels'}</small></span>
-            <Button label={c.pinned ? 'Pinned' : 'Pin'} active={c.pinned} onPress={() => void change(c.id, 'pinnedGroups', !c.pinned)} />
-            <Button label={c.hidden ? 'Hidden' : 'Hide'} active={c.hidden} onPress={() => void change(c.id, 'hiddenGroups', !c.hidden)} />
+            <span>{c.name}<small>{c.whole ? 'Locked source' : `${count(c.count)} ${c.count === 1 ? 'channel' : 'channels'}`}</small></span>
+            <Show when={!c.whole} fallback={<Button label="Type the PIN" icon="lock" onPress={() => void allowed()} />}>
+              <Button label={c.pinned ? 'On Home' : 'Add to Home'} active={c.pinned} onPress={() => void change(c.id, 'pinnedGroups', !c.pinned)} />
+              <Button label={c.hidden ? 'Hidden' : 'Hide'} active={c.hidden} onPress={() => void change(c.id, 'hiddenGroups', !c.hidden)} />
+              <Button label={c.locked ? 'Locked' : 'Lock'} active={c.locked} onPress={() => void setLock(c.id, c.name, !c.locked)} />
+            </Show>
           </div>
         )}
       </For>
+    </div>
+  )
+}
+
+/** Everything about the PIN in one place. Locks are set beside what they lock. */
+const Locks = () => {
+  const things = () => state.lock.on.map((id) => {
+    const [provider, group] = [id.split('|')[0], id.slice(id.indexOf('|') + 1)]
+    const source = state.providers.find((p) => p.id === provider)?.name ?? ''
+    return id === provider ? { id, name: source, about: 'The whole source' } : { id, name: group, about: `Category in ${source}` }
+  })
+  const change = (task: 'change' | 'off') => void askPin(task).then((ok) => { if (ok) say(task === 'off' ? 'The PIN is off, and nothing is locked' : 'Your PIN is changed') })
+  return (
+    <div class="form">
+      <h1 class="page__title">PIN lock</h1>
+      <p class="quiet">Whatever you lock stays out of Home, the guide, search and the channel numbers until someone types the PIN. Lock a playlist under Sources, or a single category under Categories.</p>
+      <Show when={state.lock.pin} fallback={<div class="buttons"><Button label="Choose a PIN" kind="primary" icon="lock" onPress={() => void askPin('new')} /></div>}>
+        <For each={things()} fallback={<p>Nothing is locked yet.</p>}>
+          {(t) => <div class="setrow" data-nav="row"><span>{t.name}<small>{t.about}</small></span><Button label="Unlock" onPress={() => void setLock(t.id, t.name, false)} /></div>}
+        </For>
+        <div class="buttons" data-nav="row">
+          <Button label="Change PIN" onPress={() => change('change')} />
+          <Button label="Turn PIN off" onPress={() => change('off')} />
+        </div>
+        <p class="quiet">The PIN opens everything at once. It all closes again when you press the lock at the top, {platform.tv ? 'leave Coax' : 'close Coax'}, or leave it alone for 30 minutes with nothing playing. Opened here, it closes when you leave Settings.</p>
+        <p class="quiet">A lock goes by the category’s name. If your provider renames a category, lock it again, or lock the whole source.</p>
+      </Show>
     </div>
   )
 }

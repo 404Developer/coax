@@ -2,7 +2,7 @@ import type { Engine } from '../engine/types'
 import type { Backend } from '../playback/manager'
 import type { Classify } from '../playback/mse'
 import type { Net } from '../engine/wasm'
-import type { CallerLine, TvFinder } from '../pair'
+import type { CallerLine, DeviceFinder, Receiver } from '../pair'
 import type { Updates } from '../updates'
 
 export interface Platform {
@@ -12,8 +12,10 @@ export interface Platform {
   /** Remote-first devices start in key mode and hide pointer-only affordances. */
   tv: boolean
   exit(): void
-  /** On a computer: finds TVs to copy sources to. */
-  finder?: TvFinder
+  /** On a computer: finds devices to copy sources to. */
+  finder?: DeviceFinder
+  /** On a computer: another one that wants to do that. */
+  receiver?: Receiver
   /** On a TV: computers that want to do that. */
   callers?: CallerLine
   updates?: Updates
@@ -29,7 +31,7 @@ function strip(headers: Record<string, string>) {
 }
 
 async function desktop(): Promise<Platform> {
-  const [{ TauriEngine }, { MseBackend }, { tvFinder }, { getCurrentWindow }, { updater }] = await Promise.all([
+  const [{ TauriEngine }, { MseBackend }, { deviceFinder, receiver }, { getCurrentWindow }, { updater }] = await Promise.all([
     import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'), import('./updater'),
   ])
   const win = getCurrentWindow()
@@ -39,7 +41,8 @@ async function desktop(): Promise<Platform> {
     engine: new TauriEngine(),
     backend: (classify) => new MseBackend(9, true, classify),
     exit: () => void win.close(),
-    finder: tvFinder(),
+    finder: deviceFinder(),
+    receiver: receiver(),
     updates: updater,
     fullscreen: {
       toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
