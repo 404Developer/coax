@@ -147,6 +147,8 @@ export interface OpenOptions {
   convert?: boolean
   /** Which candidate link to use, counting from 0. */
   attempt?: number
+  /** Which of them to try first. */
+  first?: number
   /** Whether this app already has other streams open on the source. */
   othersOpen: boolean
 }

@@ -1,7 +1,8 @@
 // Starts one isolated copy of the app: own profile, own mock provider.
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { attach, sleep, until } from './cdp.mjs'
@@ -10,9 +11,9 @@ const BROWSERS = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 let nextPort = 21000 + Math.floor(Math.random() * 20000)
 export const freePort = () => nextPort++
 
-export async function startMock(host = '127.0.0.1') {
+export async function startMock({ host = '127.0.0.1', args = [] } = {}) {
   const port = freePort()
-  const child = spawn(process.execPath, ['tools/mock-provider/server.mjs'], { env: { ...process.env, PORT: String(port), HOST: host }, stdio: ['ignore', 'pipe', 'inherit'] })
+  const child = spawn(process.execPath, ['tools/mock-provider/server.mjs', ...args], { env: { ...process.env, PORT: String(port), HOST: host }, stdio: ['ignore', 'pipe', 'inherit'] })
   await new Promise((ready, fail) => {
     child.stdout.on('data', (text) => String(text).includes('ready') && ready())
     child.on('exit', (code) => fail(new Error(`The mock provider stopped with code ${code}`)))
@@ -39,27 +40,38 @@ function serve(dir) {
 
 const wipe = (dir) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* still locked; the system cleans its temp folder */ } }
 
+const everyFile = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
+
 /** The interface alone in a browser; `exe` can be an old Chromium. */
-async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.find(existsSync), file = false, query = '', args = [] } = {}) {
+async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.find(existsSync), file = false, query = '', args = [], before = '', codecs = true } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'coax-e2e-'))
   const server = file ? null : await serve(`dist/${build}`)
   const url = file ? `file:///${resolve(`dist/${build}/index.html`).replace(/\\/g, '/')}${query}` : `http://127.0.0.1:${server.address().port}/${query}`
   let child
   const open = async () => {
     const port = freePort()
-    child = spawn(exe, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1920,1080', ...args, 'about:blank'], { stdio: 'ignore' })
+    child = spawn(exe, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
+      // A window another one covers counts as hidden, and hidden TV apps stop playing.
+      '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1920,1080', ...args, 'about:blank'], { stdio: 'ignore' })
     const page = await attach(port)
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
+    if (before) await page.send('Page.addScriptToEvaluateOnNewDocument', { source: before })
     await page.send('Page.navigate', { url })
+    page.codecs = codecs
+    if (!codecs) page.moving = async () => ({ skipped: 'this engine build has no video codecs' })
     return page
   }
   const shut = async (page) => {
-    await page.send('Browser.close').catch(() => {})
+    // Old engines close without answering.
+    await Promise.race([page.send('Browser.close').catch(() => {}), sleep(1500)])
     page.close()
-    await sleep(300)
-    child.kill()
+    // A browser started while the old one still runs would just join it.
+    const gone = () => child.exitCode !== null || child.signalCode !== null
+    await until('the browser to exit', gone, 4000).catch(() => child.kill())
+    await until('the browser to exit', gone, 8000)
+    await sleep(200)
   }
-  return { open, shut, files: () => [], clean: () => { server?.close(); wipe(profile) } }
+  return { open, shut, files: () => everyFile(profile), clean: () => { server?.close(); wipe(profile) } }
 }
 
 async function inWindows() {
@@ -90,7 +102,105 @@ async function inWindows() {
   }
 }
 
+// ---- LG webOS ------------------------------------------------------------------
+
+/**
+ * The packaged files, opened from disk as a TV does, in a given engine. The
+ * real relay service runs in this process behind a stand-in for LG's bridge.
+ */
+async function asWebos(exe, codecs) {
+  const { server, key } = createRequire(import.meta.url)('../../apps/webos/service/relay.js')()
+  await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
+  const before = `window.PalmServiceBridge = function () { this.call = () => setTimeout(() => this.onservicecallback(JSON.stringify({ returnValue: true, port: ${server.address().port}, key: '${key}' })), 30) }`
+  const app = await inBrowser('webos', { exe, file: true, before, codecs, args: codecs ? [] : ['--no-sandbox', '--disable-gpu'] })
+  return { ...app, decoders: 1, clean: () => { server.close(); app.clean() } }
+}
+
+// ---- Android TV --------------------------------------------------------------
+
+const APP = 'app.coaxtv.player'
+const REMOTE = {
+  ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Enter: 23, Escape: 4, PageUp: 166, PageDown: 167, MediaStop: 86, g: 172, '/': 84,
+  ...Object.fromEntries([...'0123456789'].map((n) => [n, 7 + Number(n)])),
+}
+
+/** A device or emulator over adb, driven with real remote keys. */
+async function onAndroid() {
+  const adb = process.env.ADB ?? join(process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA ?? '', 'Android/Sdk'), 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb')
+  const run = (...args) => execFileSync(adb, args, { maxBuffer: 1 << 28 })
+  const shell = (...args) => run('shell', ...args).toString().trim()
+  shell('pm', 'clear', APP)
+  /** Raw RGBA screen, cropped to a page rectangle. */
+  const grab = (r) => {
+    const raw = run('exec-out', 'screencap')
+    const [width] = [raw.readUInt32LE(0)]
+    const head = raw.length - width * raw.readUInt32LE(4) * 4
+    const out = []
+    for (let y = Math.ceil(r.top); y < r.bottom; y += 6) for (let x = Math.ceil(r.left); x < r.right; x += 6) out.push(raw[head + (y * width + x) * 4], raw[head + (y * width + x) * 4 + 1], raw[head + (y * width + x) * 4 + 2])
+    return out
+  }
+  let port
+  return {
+    reach: (p) => `http://10.0.2.2:${p}`,
+    async open() {
+      port = freePort()
+      shell('am', 'start', '-n', `${APP}/.MainActivity`)
+      const pid = await until('the app process', () => shell('pidof', APP))
+      await until('the page', () => { run('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`); return true })
+      const page = await attach(port, (t) => t.url.includes('coax.androidplatform.net'))
+      await until('the native bridge', () => page.eval(`!!window.coaxPlayerEvent`))
+      // Keep the player's own reports, which say what the hardware is doing.
+      await page.eval(`(() => {
+        const pass = window.coaxPlayerEvent
+        window.__players = {}
+        window.coaxPlayerEvent = (id, type, data) => {
+          const p = window.__players[id] = window.__players[id] || {}
+          if (type === 'playing') p.playing = true
+          if (type === 'closed') delete window.__players[id]
+          if (type === 'state') Object.assign(p, JSON.parse(data))
+          pass(id, type, data)
+        }
+      })()`)
+      page.key = async (key) => { shell('input', 'keyevent', String(REMOTE[key])); await sleep(80) }
+      page.keys = async (keys) => { shell('input', 'keyevent', ...keys.map((k) => String(REMOTE[k]))); await sleep(80) }
+      page.hold = async () => { shell('input', 'keyevent', '--duration', '900', '23'); await sleep(200) }
+      page.shot = async (file) => writeFileSync(file, run('exec-out', 'screencap', '-p'))
+      page.moving = async (selector, timeout) => {
+        const [host] = [selector.replace(/^\.(theatre|dock|guide__stage)$/, '.$1 .theatre__video, .$1 .dock__video, .$1 .card__preview')]
+        const state = await until(`${selector} to report playing`, () => page.eval(`Object.values(window.__players).filter((p) => p.playing).pop()`), timeout)
+        const box = await page.eval(`(() => { const b = document.querySelector(${JSON.stringify(host)}).getBoundingClientRect(), k = 1920 / innerWidth; return { left: b.left * k, top: b.top * k, right: Math.min(1920, b.right * k), bottom: Math.min(1080, b.bottom * k) } })()`)
+        const change = await until(`${selector} to move on screen`, async () => {
+          const a = grab(box)
+          await sleep(400)
+          const b = grab(box)
+          const bright = a.reduce((n, v) => n + v, 0) / a.length
+          const moved = a.reduce((n, v, i) => n + Math.abs(v - b[i]), 0) / a.length
+          return bright > 4 && moved > 0.15 && { bright: +bright.toFixed(1), moved: +moved.toFixed(2) }
+        }, timeout)
+        return { ...state, ...change, width: 1, sound: state.silent ? 0 : 1 }
+      }
+      return page
+    },
+    async shut(page) {
+      page.close()
+      shell('am', 'force-stop', APP)
+      run('forward', '--remove', `tcp:${port}`)
+      await sleep(500)
+    },
+    files: () => [],
+    async leave() { shell('input', 'keyevent', '3') },
+    async comeBack() { shell('am', 'start', '-n', `${APP}/.MainActivity`) },
+    /** Everything in the app's private folder, as one archive. */
+    archive: () => run('exec-out', 'run-as', APP, 'tar', 'c', '.'),
+    clean: () => shell('pm', 'clear', APP),
+  }
+}
+
 export const TARGETS = {
+  webos: () => asWebos(),
+  webos5: () => asWebos(process.env.CHROMIUM_68, false),
+  webos6: () => asWebos(process.env.CHROMIUM_79, false),
+  android: onAndroid,
   web: () => inBrowser('web'),
   webtv: () => inBrowser('web', { query: '?tv' }),
   windows: inWindows,

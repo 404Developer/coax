@@ -62,14 +62,14 @@ class AndroidMedia implements Media {
     private classify: Classify,
   ) {}
 
-  receive(type: string, data: Partial<MediaState> & { status?: number; kind?: FailureKind; message?: string }) {
+  receive(type: string, data: Partial<MediaState> & { status?: number; body?: string; kind?: FailureKind; message?: string }) {
     if (type === 'closed') return this.closing?.()
     if (this.closing) return
     if (type === 'playing') this.events.playing()
     else if (type === 'state') this.events.state(data)
     else if (type === 'failed') {
       if (data.kind) this.events.failed(new StreamFailure(data.kind, data.message ?? 'The channel stopped.'))
-      else void this.classify(data.status ?? 0, this.stream.othersOpen).then((failure) => this.events.failed(failure))
+      else void this.classify(data.status ?? 0, this.stream.othersOpen, data.body).then((failure) => this.events.failed(failure))
     }
   }
 

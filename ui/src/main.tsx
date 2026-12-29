@@ -1,3 +1,4 @@
+import './polyfills'
 import '@fontsource-variable/outfit/wght.css'
 import './styles/app.css'
 import { render } from 'solid-js/web'
@@ -8,11 +9,15 @@ import { start } from './store'
 /** Everything is sized in rem: 192 across a 1080p screen, scaled to fit. */
 function scale() {
   const unit = Math.min(window.innerWidth / 192, window.innerHeight / 108)
-  document.documentElement.style.fontSize = `${Math.max(5.5, unit).toFixed(3)}px`
+  // Small windows scroll sooner than they become unreadable; TVs always fit.
+  const least = __PLATFORM__ === 'desktop' || __PLATFORM__ === 'web' ? 5.5 : 0
+  document.documentElement.style.fontSize = `${Math.max(least, unit).toFixed(3)}px`
 }
 scale()
 window.addEventListener('resize', scale)
 document.body.classList.add(`on-${__PLATFORM__}`)
+// Native video sits behind the page there; #backdrop is the only opaque layer.
+if (__PLATFORM__ === 'android') document.documentElement.classList.add('native')
 window.addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() })
 
 const root = document.getElementById('app')!

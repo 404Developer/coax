@@ -16,7 +16,9 @@
     "desktop:dev": "node tools/fetch-ffmpeg.mjs && tauri dev",
     "desktop:build": "node tools/fetch-ffmpeg.mjs && tauri build",
     "android:build": "npm run ui:android && node tools/android.mjs assembleRelease",
-    "webos:build": "node tools/build-webos.mjs"
+    "webos:build": "node tools/build-webos.mjs",
+    "licenses": "node tools/licenses.mjs",
+    "test:e2e": "node tests/e2e/run.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/outfit": "^6.0.0",

@@ -3,8 +3,14 @@ import { sleep, until } from './cdp.mjs'
 
 export const KEY = 'demo-key-123456'
 export const has = (page, selector) => page.eval(`!!document.querySelector(${JSON.stringify(selector)})`)
-export const text = (page, selector) => page.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`)
+export const text = (page, selector) => page.eval(`(document.querySelector(${JSON.stringify(selector)}) || { innerText: '' }).innerText`)
 export const count = (page, selector) => page.eval(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+
+/** Several keys in quick succession. */
+export async function keys(page, list) {
+  if (page.keys) return page.keys(list)
+  for (const key of list) await page.key(key)
+}
 
 export async function press(page, label, within = 'body') {
   await until(`a "${label}" button`, () => page.eval(`(() => {
@@ -38,6 +44,7 @@ export const video = (page, selector) => page.eval(`(() => {
 
 /** Waits until decoded frames and the clock both advance, and returns the state. */
 export async function moving(page, selector, timeout = 20000) {
+  if (page.moving) return page.moving(selector, timeout)
   await until(`a picture in ${selector}`, async () => (await video(page, selector))?.width > 0, timeout)
   const before = await video(page, selector)
   return until(`${selector} to keep playing`, async () => {
@@ -84,6 +91,14 @@ export async function openChannel(page, name) {
   await focusCard(page, name)
   await page.key('Enter')
   await until('the player', () => has(page, '.theatre'))
+}
+
+/** On TVs the box is a button first; OK opens the keyboard. */
+export async function openSearch(page) {
+  await press(page, 'Search', '.header')
+  await until('the search box', () => page.eval(`/^(Search|Edit Search)$/.test(document.activeElement.getAttribute('aria-label'))`))
+  if (await page.eval(`document.activeElement.tagName !== 'INPUT'`)) await page.key('Enter')
+  await until('typing', () => page.eval(`document.activeElement.tagName === 'INPUT'`))
 }
 
 export async function pointAt(page, selector, index = 0) {

@@ -35,7 +35,7 @@ export function actionOf(event: Pick<KeyboardEvent, 'key' | 'keyCode' | 'ctrlKey
   return SHORTCUTS[event.key] ?? SHORTCUTS[event.key.toLowerCase()] ?? null
 }
 
-type Handler = (action: Action, repeat: boolean) => boolean
+type Handler = (action: Action, repeat: boolean, at: number) => boolean
 const handlers: { handle: Handler; level: number }[] = []
 
 /** Higher levels see keys first. Returns a function that removes the handler. */
@@ -47,6 +47,30 @@ export function onAction(handle: Handler, level = 0) {
   return () => void handlers.splice(handlers.indexOf(entry), 1)
 }
 
-export function dispatch(action: Action, repeat = false) {
-  return handlers.slice().some((h) => h.handle(action, repeat))
+export function dispatch(action: Action, repeat = false, at = 0) {
+  return handlers.slice().some((h) => h.handle(action, repeat, at))
+}
+
+const LONG_MS = 600
+
+/**
+ * Tells a press from a hold by when the remote sent its keys. A timer would
+ * call a quick press long whenever a slow TV is late to deliver the release.
+ */
+export function pressOrHold(press: () => void, hold: () => void) {
+  let since: number | null = null
+  return {
+    down(at: number, repeat: boolean) {
+      if (!repeat) since = at
+      else if (since !== null && at - since >= LONG_MS) { since = null; hold() }
+    },
+    up(at: number) {
+      if (since === null) return
+      const long = at - since >= LONG_MS
+      since = null
+      if (long) hold()
+      else press()
+    },
+    cancel() { since = null },
+  }
 }

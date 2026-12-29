@@ -86,7 +86,8 @@ function play(channel, response, release) {
 
 let hls
 function hlsFile(channel, name) {
-  const dir = join(cache, 'hls')
+  // Several mocks may run at once.
+  const dir = join(cache, `hls-${process.pid}`)
   if (!hls) {
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
@@ -145,7 +146,9 @@ createServer((request, response) => {
   const base = `http://${request.headers.host}`
   const url = new URL(request.url, base)
   const parts = url.pathname.split('/').filter(Boolean)
-  if (cors) response.setHeader('Access-Control-Allow-Origin', '*')
+  // Guide hosts often forbid other origins; stream hosts rarely do.
+  const listing = /\.(m3u|xml|php)$/.test(url.pathname)
+  if (cors || !listing) response.setHeader('Access-Control-Allow-Origin', '*')
   const send = (type, body, status = 200) => { response.writeHead(status, { 'Content-Type': type }); response.end(body) }
   const deny = (status, text) => send('text/plain', text, status)
 
@@ -221,5 +224,8 @@ createServer((request, response) => {
   console.log(`Mock provider ready on http://${host}:${port}`)
 })
 
-process.on('exit', () => hls?.kill())
+process.on('exit', () => {
+  hls?.kill()
+  try { rmSync(join(cache, `hls-${process.pid}`), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* cleared with target/ */ }
+})
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit())

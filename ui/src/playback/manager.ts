@@ -10,6 +10,8 @@ export interface MediaState {
   buffering: boolean
   /** Playing, but with nothing to look at. */
   soundOnly: boolean
+  /** The device can't decode any of the channel's audio. */
+  silent: boolean
   /** Seconds behind live, and how far back the buffer reaches. */
   behind: number
   rewindable: number
@@ -68,6 +70,9 @@ export interface PreviewState {
   refusal: Refusal | 'failed' | null
 }
 
+/** Which link and player to use; kept while reconnecting. */
+interface How { convert?: boolean; attempt?: number; first?: number }
+
 interface Session {
   target: Target
   role: Role
@@ -84,10 +89,11 @@ interface Session {
 
 const RETRIES = [1000, 2500, 5000, 10000]
 const START_TIMEOUT = { main: 20000, preview: 9000 }
+const ATTEMPTS = 4
 const PREVIEW_PAUSE = 5 * 60 * 1000
 const FAILED_PREVIEW_MEMORY = 60 * 1000
 
-const quiet: MediaState = { paused: false, buffering: true, soundOnly: false, behind: 0, rewindable: 0, audio: [], subtitles: [] }
+const quiet: MediaState = { paused: false, buffering: true, soundOnly: false, silent: false, behind: 0, rewindable: 0, audio: [], subtitles: [] }
 
 export class PlaybackManager {
   main: MainState = { phase: 'idle', channel: null, error: null, ...quiet }
@@ -105,6 +111,8 @@ export class PlaybackManager {
   private volume = 1
   private muted = false
   private failedPreviews = new Map<string, number>()
+  /** Where to start among each source's links and players. */
+  private first = new Map<string, number>()
 
   constructor(private engine: Pick<Engine, 'open' | 'close'>, private backend: Backend, private ledger: ConnectionLedger) {}
 
@@ -145,7 +153,7 @@ export class PlaybackManager {
   }
   private lastTarget: Target | null = null
 
-  private async start(target: Target, ticket: number, tries: number, how: { convert?: boolean; attempt?: number }) {
+  private async start(target: Target, ticket: number, tries: number, how: How) {
     this.lastTarget = target
     const stale = () => ticket !== this.mainTicket
     if (stale()) return
@@ -160,7 +168,7 @@ export class PlaybackManager {
     await this.connect(session, how)
   }
 
-  private mainEvents(session: Session, ticket: number, tries: number, how: { convert?: boolean; attempt?: number } = {}): MediaEvents {
+  private mainEvents(session: Session, ticket: number, tries: number, how: How = {}): MediaEvents {
     let attempts = tries
     const current = () => ticket === this.mainTicket && this.mainSession === session && !session.closed
     return {
@@ -180,7 +188,7 @@ export class PlaybackManager {
           const attempt = (how.attempt ?? 0) + 1
           await wait
           if (this.backend.converts && !how.convert) return this.start(target, ticket, attempts, { convert: true })
-          if (!this.backend.converts && attempt < 3) return this.start(target, ticket, attempts, { attempt })
+          if (!this.backend.converts && attempt < ATTEMPTS) return this.start(target, ticket, attempts, { ...how, attempt })
           return ticket === this.mainTicket ? this.failMain(error) : undefined
         }
         const again = error.kind === 'server' || error.kind === 'offline' || (error.kind === 'limit' && attempts === 0)
@@ -258,6 +266,11 @@ export class PlaybackManager {
     if (this.main.channel === target.id && this.main.phase !== 'failed') return
     const failedAt = this.failedPreviews.get(target.id) ?? 0
     if (Date.now() - failedAt < FAILED_PREVIEW_MEMORY) return this.setPreview({ refusal: 'failed' })
+    await this.openPreview(target, ticket, 0)
+  }
+
+  private async openPreview(target: Target, ticket: number, attempt: number): Promise<void> {
+    const stale = () => ticket !== this.previewTicket
     const refusal = this.main.phase === 'opening' ? 'busy' : this.ledger.refusal(target.provider)
     if (refusal) return this.setPreview({ refusal })
     const lease = await this.ledger.take(target.provider, 'preview')
@@ -271,7 +284,10 @@ export class PlaybackManager {
       failed: (error) => {
         if (!current()) return
         this.previewSession = null
-        void this.end(session)
+        const closed = this.end(session)
+        if (error.kind === 'format' && !this.backend.converts && attempt + 1 < ATTEMPTS) {
+          return void closed.then(() => { if (!stale()) return this.openPreview(target, ticket, attempt + 1) })
+        }
         this.failedPreviews.set(target.id, Date.now())
         if (error.kind === 'limit') {
           this.ledger.pausePreviews(target.provider, PREVIEW_PAUSE)
@@ -281,7 +297,7 @@ export class PlaybackManager {
       },
     }
     this.previewSession = session
-    await this.connect(session, {})
+    await this.connect(session, { attempt })
   }
 
   async stopPreview() {
@@ -304,10 +320,18 @@ export class PlaybackManager {
     return { target, role, lease, events, stream: null, media: null, abort: new AbortController(), opening: Promise.resolve(), closed: null }
   }
 
-  private async connect(session: Session, how: { convert?: boolean; attempt?: number }) {
+  private async connect(session: Session, how: How) {
     const { target } = session
+    const known = this.first.get(target.provider)
+    how.first ??= known ?? 0
     const events: MediaEvents = {
-      playing: () => { clearTimeout(session.timer); session.events.playing() },
+      playing: () => {
+        clearTimeout(session.timer)
+        // Start with what worked, but the preferred player wins for good once it has.
+        const used = how.first! + (how.attempt ?? 0)
+        if (used === 0 || known !== 0) this.first.set(target.provider, used)
+        session.events.playing()
+      },
       state: (state) => session.events.state(state),
       failed: (error) => { clearTimeout(session.timer); session.events.failed(error) },
     }

@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { sleep, until } from './cdp.mjs'
-import { addHarbour, count, fill, firstRun, focusCard, has, KEY, moving, openChannel, pointAt, press, text, video } from './steps.mjs'
+import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, openChannel, openSearch, pointAt, press, text, video } from './steps.mjs'
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
 
 export const scenarios = {
-  async 'first run, home and guide'({ page, mock, shot, note }) {
+  async 'first run, home and guide'({ page, mock, shot, note, kind }) {
     await firstRun(page)
     await shot('welcome')
     await addHarbour(page, mock)
@@ -15,7 +15,9 @@ export const scenarios = {
     await page.key('ArrowDown')
     assert.match(await focusedName(page), /\w/, 'arrow keys focus a card')
     await shot('home')
-    await page.key('g')
+    // Android TV gives the Guide key to its own guide.
+    if (kind === 'android') await press(page, 'TV Guide', '.header')
+    else await page.key('g')
     await until('guide rows', async () => (await count(page, '.guide__row')) >= 6)
     const now = await text(page, '.guide__details h1')
     await page.key('ArrowRight')
@@ -42,9 +44,13 @@ export const scenarios = {
     note(`guide to picture: ${JSON.stringify(await moving(page, '.theatre'))}`)
     assert.match(await text(page, '.osd__channel'), /Harbour News/)
     await shot('player')
+    // Some decoders show a few frames and then stop, with the sound carrying on.
+    await sleep(4000)
+    await moving(page, '.theatre', 3000)
   },
 
-  async 'previews follow the remote and respect the limit'({ page, mock, note }) {
+  async 'previews follow the remote and respect the limit'({ page, mock, note, decoders }) {
+    if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
     await addHarbour(page, mock)
     await page.key('ArrowUp')
@@ -54,11 +60,11 @@ export const scenarios = {
     await until('a preview', async () => (await mock.stats()).open === 1)
     assert.ok(Date.now() - started > 500, 'the preview waits before it connects')
     const shown = await moving(page, '.stage__video')
-    assert.equal(shown.muted, true, 'previews are silent')
+    if ('muted' in shown) assert.equal(shown.muted, true, 'previews are silent')
     note(`preview: ${JSON.stringify(shown)}, ${Date.now() - started} ms after focus`)
     // Moving on closes the old preview; passing quickly opens nothing.
     const before = (await mock.stats()).total
-    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowDown']) await page.key(key)
+    await keys(page, ['ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowDown'])
     await until('the old preview to close', async () => (await mock.stats()).open === 0, 3000)
     await until('one new preview', async () => (await mock.stats()).open === 1)
     assert.equal((await mock.stats()).total, before + 1, 'channels passed on the way were never opened')
@@ -66,12 +72,17 @@ export const scenarios = {
     // OK turns the preview into the main player on the same connection.
     await page.key('Enter')
     const main = await moving(page, '.theatre')
-    assert.equal(main.muted, false)
+    assert.notEqual(main.muted, true)
     assert.equal((await mock.stats()).total, before + 1, 'the preview was promoted without reconnecting')
     // Main plus one preview is the whole allowance.
     await press(page, 'Mini player', '.theatre')
     await moving(page, '.dock')
     await page.key('ArrowDown'); await page.key('ArrowRight')
+    if (decoders === 1) {
+      await sleep(2500)
+      assert.equal((await mock.stats()).peak, 1, 'one decoder, one stream')
+      return note('one decoder: previews stop while a channel plays')
+    }
     await until('main and preview together', async () => (await mock.stats()).open === 2)
     for (const key of ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowDown']) { await page.key(key); await sleep(400) }
     await sleep(1500)
@@ -84,7 +95,9 @@ export const scenarios = {
     await until('everything to close', async () => (await mock.stats()).open === 0, 5000)
   },
 
-  async 'mouse hover previews and switching them off'({ page, mock, shot, note }) {
+  async 'mouse hover previews and switching them off'({ page, mock, shot, note, kind }) {
+    if (page.codecs === false) return note('needs video codecs')
+    if (kind === 'android') return note('no mouse on Android TV')
     await firstRun(page)
     await addHarbour(page, mock)
     await pointAt(page, '.row .card', 0)
@@ -105,18 +118,21 @@ export const scenarios = {
   },
 
   async 'formats'({ page, mock, note, kind }) {
+    if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
     await addHarbour(page, mock)
     const outcome = {}
     for (const name of ['Dolby Digital audio', 'HEVC video', 'MPEG-2 video', 'HLS']) {
       await openChannel(page, `Check: ${name}`)
       try {
-        await until('a result', async () => (await has(page, '.problem')) || /Sound only/.test(await text(page, '.theatre__wait')) || (await video(page, '.theatre'))?.width > 0, 30000)
+        if (kind === 'android') {
+          await until('a result', async () => (await has(page, '.problem')) || (await page.eval(`Object.values(window.__players).some((p) => p.playing)`)), 30000)
+        } else await until('a result', async () => (await has(page, '.problem')) || /Sound only/.test(await text(page, '.theatre__wait')) || (await video(page, '.theatre'))?.width > 0, 30000)
         if (await has(page, '.problem')) outcome[name] = `refused: ${await text(page, '.problem p')}`
         else if (/Sound only/.test(await text(page, '.theatre__wait'))) outcome[name] = `refused: ${await text(page, '.theatre__wait')}`
         else {
           const v = await moving(page, '.theatre', 25000)
-          outcome[name] = `plays ${v.width}x${v.height}${v.sound ? ' with sound' : ', no sound decoded'} [${(await text(page, '.osd__tags')).replace(/\s+/g, ' ')}]`
+          outcome[name] = `plays${v.height ? ` ${v.width}x${v.height}` : ''}${v.sound ? ' with sound' : ', no sound decoded'} [${(await text(page, '.osd__tags')).replace(/\s+/g, ' ')}]`
         }
       } catch (error) {
         outcome[name] = `FAILED ${error.message}`
@@ -125,7 +141,7 @@ export const scenarios = {
     }
     // Only Windows converts; elsewhere an unsupported format must say so.
     for (const result of Object.values(outcome)) assert.match(result, /^plays|^refused: .*(format|picture)/)
-    if (kind === 'windows') for (const [name, result] of Object.entries(outcome)) assert.match(result, /^plays .*with sound/, name)
+    if (kind === 'windows') for (const [name, result] of Object.entries(outcome)) assert.match(result, /^plays.*with sound/, name)
     else assert.match(outcome.HLS, /^plays/)
     assert.equal((await mock.stats()).rejected, 0)
   },
@@ -147,7 +163,8 @@ export const scenarios = {
     await until('the source to be released', async () => (await mock.stats()).open === 0, 5000)
   },
 
-  async 'stream errors'({ page, mock, shot }) {
+  async 'stream errors'({ page, mock, shot, note }) {
+    if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
     await addHarbour(page, mock)
     await openChannel(page, 'Check: missing channel')
@@ -164,7 +181,22 @@ export const scenarios = {
     assert.equal((await mock.stats()).peak, 1, 'the dead connection was given back first')
   },
 
-  async 'other devices on the account'({ page, mock, shot }) {
+  async 'leaving the app and coming back'({ page, mock, note, app }) {
+    if (!app.leave) return note('only TV apps are put aside like this')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await openChannel(page, 'Meridian One')
+    await moving(page, '.theatre')
+    await app.leave()
+    await until('the stream to be given back', async () => (await mock.stats()).open === 0, 8000)
+    await sleep(1500)
+    await app.comeBack()
+    await until('the channel to return', async () => (await mock.stats()).open === 1, 10000)
+    await moving(page, '.theatre')
+  },
+
+  async 'other devices on the account'({ page, mock, shot, note, decoders }) {
+    if (page.codecs === false || decoders === 1) return note('needs video codecs and two decoders')
     await firstRun(page)
     await addHarbour(page, mock)
     await mock.control('control?provider=harbour&elsewhere=1')
@@ -190,7 +222,7 @@ export const scenarios = {
     await moving(page, '.theatre')
   },
 
-  async 'a second provider, restart and removal'({ page, mock, shot, restart, files, note }) {
+  async 'a second provider, restart and removal'({ page, mock, shot, restart, files, archive, note, decoders }) {
     await firstRun(page)
     await addHarbour(page, mock)
     await press(page, 'Settings', '.header')
@@ -209,20 +241,27 @@ export const scenarios = {
     await press(page, 'Mini player', '.theatre')
     await focusCard(page, 'Old Pier')
     await sleep(2500)
-    assert.deepEqual([(await mock.stats('lane')).peak, (await mock.stats('lane')).rejected], [1, 0])
+    if (page.codecs !== false) assert.deepEqual([(await mock.stats('lane')).peak, (await mock.stats('lane')).rejected], [1, 0])
     // Harbour still has room for its own preview.
-    await focusCard(page, 'Meridian')
-    await until('a preview from the other source', async () => (await mock.stats('harbour')).open === 1)
+    if (page.codecs !== false && decoders !== 1) {
+      await focusCard(page, 'Meridian')
+      await until('a preview from the other source', async () => (await mock.stats('harbour')).open === 1)
+    }
 
     page = await restart()
     await firstRun(page)
     await until('Home after a restart', () => has(page, '.home .card'), 20000)
     assert.equal(await has(page, '.welcome'), false)
+    let read = 0
     for (const file of files()) {
-      const raw = readFileSync(file).toString('latin1')
+      let raw
+      try { raw = readFileSync(file).toString('latin1') } catch { continue /* the browser holds a few of its own files */ }
+      read++
       for (const secret of [KEY, 'lane-pass-789', 'harbour/demo']) assert.ok(!raw.includes(secret), `${secret} found in ${file}`)
     }
-    note(`files checked for private links: ${files().length}`)
+    assert.ok(archive || read > 0, 'there was something to check')
+    if (archive) for (const secret of [KEY, 'lane-pass-789']) assert.ok(!archive().includes(secret), `${secret} found in app storage`)
+    note(archive ? 'app storage checked for private links' : `files checked for private links: ${read} of ${files().length}`)
     await press(page, 'Settings', '.header')
     assert.doesNotMatch(await page.eval('document.body.innerHTML'), new RegExp(`${KEY}|lane-pass`), 'links stay masked on screen')
     await press(page, 'Edit', '.settings')
@@ -240,11 +279,20 @@ export const scenarios = {
   async 'search, saving and channel keys'({ page, mock, shot }) {
     await firstRun(page)
     await addHarbour(page, mock)
-    await page.key('/')
-    await until('the search box', () => page.eval(`document.activeElement.tagName === 'INPUT'`))
+    await openSearch(page)
     await page.type('football')
     await until('results', async () => /Saturday Night Football/.test(await text(page, '.search__results')))
     await shot('search')
+    // Holding OK on a channel shows its details, and only that.
+    await press(page, 'Channels', '.header')
+    await focusCard(page, 'Northline Sport')
+    await page.hold()
+    await until('details', () => has(page, '.sheet'))
+    await shot('details')
+    await sleep(500)
+    assert.equal(await has(page, '.theatre'), false, 'holding did not also play')
+    await page.key('Escape')
+    await until('details to close', async () => !(await has(page, '.sheet')))
     await openChannel(page, 'Northline Sport')
     await moving(page, '.theatre')
     await press(page, 'Save channel', '.theatre')
@@ -254,7 +302,8 @@ export const scenarios = {
     for (const digit of '101') await page.key(digit)
     await until('channel 101', async () => /Meridian One/.test(await text(page, '.osd__channel')), 8000)
     await moving(page, '.theatre')
-    assert.equal((await mock.stats()).peak, 1, 'changing channel closes the old one first')
+    // Engines without codecs refuse at once and move on within the allowance.
+    assert.ok((await mock.stats()).peak <= (page.codecs === false ? 2 : 1), 'changing channel closes the old one first')
     await press(page, 'Mini player', '.theatre')
     await press(page, 'Saved', '.header')
     await until('the saved channel', async () => /Northline Sport/.test(await text(page, '.grid')))
@@ -275,8 +324,7 @@ export const scenarios = {
     await page.eval(`(() => { const g = document.querySelector('.grid'); g.scrollTop = g.scrollHeight / 2 })()`)
     await until('cards halfway down', async () => /Bulk channel \d{5}/.test(await text(page, '.grid')))
     assert.ok((await count(page, '.grid .card')) < 80, 'only nearby cards exist')
-    await page.key('/')
-    await sleep(300)
+    await openSearch(page)
     await page.type('bulk channel 99')
     const typed = Date.now()
     await until('results', async () => /Bulk channel 99/.test(await text(page, '.search__results')))

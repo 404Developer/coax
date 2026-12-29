@@ -5,8 +5,10 @@ import { startMock, TARGETS } from './targets.mjs'
 
 const args = process.argv.slice(2)
 const flag = args.indexOf('--at-once')
-const atOnce = flag === -1 ? 3 : Number(args.splice(flag, 2)[1])
+const wanted = flag === -1 ? 3 : Number(args.splice(flag, 2)[1])
 const [kind = 'web', only = ''] = args
+// There is one device to share.
+const atOnce = kind === 'android' ? 1 : wanted
 if (!TARGETS[kind]) throw new Error(`Unknown target "${kind}". Use one of: ${Object.keys(TARGETS).join(', ')}`)
 const shots = `target/e2e/${kind}`
 mkdirSync(shots, { recursive: true })
@@ -18,7 +20,7 @@ async function worker() {
     const [name, run] = job
     const notes = []
     const started = Date.now()
-    const mock = await startMock(process.env.COAX_MOCK_HOST)
+    const mock = await startMock({ args: kind.startsWith('webos') ? ['--no-cors'] : [] })
     let app, page, error
     try {
       app = await TARGETS[kind](mock)
@@ -26,7 +28,7 @@ async function worker() {
       page = await app.open()
       const slug = name.replace(/\W+/g, '-')
       await run({
-        page, mock, kind, files: app.files, note: (line) => notes.push(line),
+        page, mock, kind, app, decoders: app.decoders, files: app.files, archive: app.archive, note: (line) => notes.push(line),
         shot: (label) => page.shot(`${shots}/${slug}-${label}.png`),
         restart: async () => { await app.shut(page); page = await app.open(); return page },
       })

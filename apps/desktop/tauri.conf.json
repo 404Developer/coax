@@ -33,7 +33,7 @@
     "category": "Video",
     "shortDescription": "Live TV from your own sources",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "resources": { "ffmpeg/": "ffmpeg/", "../../THIRD-PARTY.md": "THIRD-PARTY.md" },
+    "resources": { "ffmpeg/": "ffmpeg/", "licenses/GPL-3.0.txt": "ffmpeg/GPL-3.0.txt", "../../THIRD-PARTY.md": "THIRD-PARTY.md" },
     "windows": {
       "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico" }
     }

@@ -1,6 +1,9 @@
 import { createEffect, createSignal, Show } from 'solid-js'
 import type { Channel, Programme } from '../engine/types'
 
+/** Android's WebView refuses plain HTTP pictures, so the shell fetches them. */
+const reachable = (src: string) => (__PLATFORM__ === 'android' && /^http:/i.test(src) ? `/__net__?u=${encodeURIComponent(src)}` : src)
+
 /** Hosts that failed once are not asked again this session. */
 const broken = new Set<string>()
 
@@ -10,7 +13,7 @@ function Picture(props: { src?: string; class: string; onReady?: (el: HTMLImageE
   return (
     <Show when={props.src && !failed()} fallback={props.fallback()}>
       <img
-        class={props.class} src={props.src} alt="" loading="lazy" decoding="async" draggable={false} referrerpolicy="no-referrer"
+        class={props.class} src={reachable(props.src!)} alt="" loading="lazy" decoding="async" draggable={false} referrerpolicy="no-referrer"
         onLoad={(e) => (e.currentTarget.naturalWidth < 8 ? setFailed(true) : e.currentTarget.classList.add('is-ready'))}
         onError={() => { broken.add(props.src!); setFailed(true) }}
       />

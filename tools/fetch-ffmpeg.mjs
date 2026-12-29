@@ -9,6 +9,11 @@ const URL = `https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2
 const SHA256 = 'ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e'
 const out = 'apps/desktop/ffmpeg'
 
+if (process.argv.includes('--about')) {
+  console.log(JSON.stringify({ ffmpeg: NAME, url: URL }))
+  process.exit()
+}
+
 if (existsSync(join(out, 'version.txt')) && readFileSync(join(out, 'version.txt'), 'utf8').trim() === NAME) process.exit()
 console.log(`Downloading ${NAME}`)
 const response = await fetch(URL)

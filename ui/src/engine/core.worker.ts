@@ -1,3 +1,4 @@
+import '../polyfills'
 /// <reference lib="webworker" />
 // Runs the Rust core off the main thread. Only computes: the page does the
 // networking and storage, because a blob worker has no usable origin on webOS.
@@ -77,7 +78,9 @@ async function handle(request: Request): Promise<unknown> {
 self.onmessage = async ({ data }: MessageEvent<{ id: number; request: Request }>) => {
   try {
     const result = await handle(data.request)
-    self.postMessage({ id: data.id, result }, result instanceof ArrayBuffer ? [result] : [])
+    // Chromium 68 knows only this form, which the DOM's own types call a window's.
+    const post = self.postMessage as (message: unknown, transfer: Transferable[]) => void
+    post({ id: data.id, result }, result instanceof ArrayBuffer ? [result] : [])
   } catch (error) {
     // A trap leaves the module unusable; the page restarts the worker.
     self.postMessage({ id: data.id, error: (error as Error).message, fatal: error instanceof WebAssembly.RuntimeError })

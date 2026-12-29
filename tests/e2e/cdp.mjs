@@ -64,8 +64,21 @@ export async function attach(port, match = () => true) {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
       await sleep(60)
     },
+    /** Keeps OK down long enough to mean it, repeating as a remote does. */
+    async hold() {
+      const event = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
+      await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event })
+      for (let i = 0; i < 9; i++) { await sleep(100); await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', autoRepeat: true, ...event }) }
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+      await sleep(100)
+    },
     async type(text) {
-      await send('Input.insertText', { text })
+      try {
+        await send('Input.insertText', { text })
+      } catch {
+        // Engines before Chromium 69 only take single characters.
+        for (const char of text) await send('Input.dispatchKeyEvent', { type: 'char', text: char })
+      }
     },
     async mouse(type, x, y, extra = {}) {
       await send('Input.dispatchMouseEvent', { type, x, y, ...extra })

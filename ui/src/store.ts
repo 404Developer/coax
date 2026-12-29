@@ -40,8 +40,8 @@ export async function start(loaded: Platform) {
   platform = loaded
   setModality(loaded.tv ? 'keys' : 'pointer')
   await loaded.engine.init()
-  const classify = async (status: number, othersOpen: boolean) => {
-    const { kind, message } = await call<{ kind: StreamFailure['kind']; message: string }>('failure', { status, othersOpen })
+  const classify = async (status: number, othersOpen: boolean, body = '') => {
+    const { kind, message } = await call<{ kind: StreamFailure['kind']; message: string }>('failure', { status, othersOpen, body })
     return new StreamFailure(kind, message)
   }
   const backend = loaded.backend(classify)
@@ -180,6 +180,15 @@ export async function zap(step: 1 | -1) {
   zapTimer = setTimeout(() => watch(next), 350)
 }
 let zapTimer: ReturnType<typeof setTimeout>
+
+/** A TV app in the background gives its streams back, and picks up on return. */
+export function background(hidden: boolean) {
+  dropPreview()
+  const channel = playing()
+  if (!platform.tv || !channel) return
+  if (hidden) void player.stop()
+  else void player.play({ id: channel.id, provider: channel.provider })
+}
 
 export function stopWatching() {
   clearTimeout(zapTimer)

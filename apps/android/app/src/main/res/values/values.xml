@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Coax</string>
+    <color name="ink">#14120F</color>
+    <style name="Coax" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">#E07B39</item>
+    </style>
+</resources>

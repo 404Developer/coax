@@ -6,7 +6,7 @@ import { ElementMedia } from './element'
 import type { Backend, Media, MediaEvents, Track } from './manager'
 import type { Role } from './ledger'
 
-export type Classify = (status: number, othersOpen: boolean) => Promise<StreamFailure>
+export type Classify = (status: number, othersOpen: boolean, body?: string) => Promise<StreamFailure>
 
 export class MseBackend implements Backend {
   constructor(public decoders: number, public converts: boolean, private classify: Classify) {}

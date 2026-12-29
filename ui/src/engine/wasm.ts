@@ -9,6 +9,8 @@ interface StreamInfo { provider: string; channel: string; name: string; urls: st
 /** How each TV platform reaches the network. */
 export interface Net {
   get(url: string, headers: Record<string, string>): Promise<Response>
+  /** A local address that fetches `url`, for players that can't do it as needed. */
+  relay?(url: string, headers: Record<string, string>): Promise<string | null>
 }
 
 /** Guide window for TVs, which have a fraction of a desktop's memory. */
@@ -178,11 +180,17 @@ export class WasmEngine implements Engine {
     const info = await this.core<StreamInfo>('host.stream', { id: channel })
     // Every link with the preferred player first, then with the next one.
     const choices = this.players.flatMap((player) => info.urls.map((url) => ({ player, url })))
-    const choice = choices[options.attempt ?? 0]
+    const attempt = options.attempt ?? 0
+    const choice = attempt < choices.length && choices[((options.first ?? 0) + attempt) % choices.length]
     if (!choice) throw new StreamFailure('format', "This device can't play the channel's video format.")
     const headers = headersFor(info.userAgent)
     if (info.referer) headers['Referer'] = info.referer
-    return { token: channel, ...choice, headers, othersOpen: options.othersOpen, kind: /\.m3u8?($|\?)/i.test(choice.url) ? 'hls' : 'ts' }
+    const kind = /\.m3u8?($|\?)/i.test(choice.url) ? 'hls' : 'ts'
+    // The TV's own player can't send headers, and a page can't read streams from
+    // every host. Playlists stay direct: their links are relative to the source.
+    const helped = kind === 'ts' && (choice.player === 'mse' || Object.keys(headers).length > 0)
+    const url = (helped && (await this.net.relay?.(choice.url, headers))) || choice.url
+    return { token: channel, player: choice.player, url, headers, othersOpen: options.othersOpen, kind }
   }
 
   /** The player has let go already; give the source a moment to notice. */

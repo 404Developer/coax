@@ -215,6 +215,47 @@ describe('main player', () => {
   })
 })
 
+describe('devices with two players', () => {
+  // As on webOS: even attempts use the TV's own player, odd ones the fallback.
+  const player = (o: OpenOptions) => ((o.first ?? 0) + (o.attempt ?? 0)) % 2
+  const refuse = () => new StreamFailure('format', "This device can't play the channel's video format.")
+  let used: number[]
+  beforeEach(() => { backend.converts = false; used = [] })
+
+  it('moves a preview on to the player that works, and starts there next time', async () => {
+    provider.fail = (_, o) => { used.push(player(o)); return player(o) === 0 ? refuse() : null }
+    await manager.startPreview(a, host)
+    await settle()
+    expect(manager.preview).toMatchObject({ channel: 'a', playing: true })
+    expect(used).toEqual([0, 1])
+    await manager.play(b)
+    await settle()
+    expect(manager.main.phase).toBe('playing')
+    expect(used).toEqual([0, 1, 1])
+    expect(provider.peak).toBe(1)
+  })
+
+  it('keeps preferring the first player once it has worked', async () => {
+    provider.fail = (channel, o) => { used.push(player(o)); return channel === 'b' && player(o) === 0 ? refuse() : null }
+    for (const target of [a, b, a]) {
+      await manager.play(target)
+      await settle()
+      expect(manager.main.phase).toBe('playing')
+    }
+    expect(used).toEqual([0, 0, 1, 0])
+  })
+
+  it('reconnects a dropped stream on the player it was using', async () => {
+    provider.fail = (_, o) => { used.push(player(o)); return player(o) === 0 ? refuse() : null }
+    await manager.play(a)
+    await settle()
+    backend.opened[0].events.failed(new StreamFailure('server', 'The stream ended.'))
+    await settle(1200)
+    expect(manager.main.phase).toBe('playing')
+    expect(used).toEqual([0, 1, 1])
+  })
+})
+
 describe('sharing the account with other devices', () => {
   it('pauses previews after a limit error and says so once', async () => {
     const told = vi.fn()

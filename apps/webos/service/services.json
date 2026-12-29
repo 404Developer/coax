@@ -1,0 +1,5 @@
+{
+  "id": "app.coaxtv.player.service",
+  "description": "Relays playlist and guide downloads for Coax",
+  "services": [{ "name": "app.coaxtv.player.service", "description": "Relay" }]
+}

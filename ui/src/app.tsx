@@ -5,7 +5,7 @@ import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move } from './nav/focus'
 import { actionOf, dispatch, onAction } from './nav/keys'
 import {
-  details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
+  background, details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -29,7 +29,7 @@ export const App = () => {
     if (modality() !== 'keys' && !typing) setModality('keys')
     if (typing && action === 'ok') return
     if (typing) (document.activeElement as HTMLElement).blur()
-    if (dispatch(action, event.repeat)) event.preventDefault()
+    if (dispatch(action, event.repeat, event.timeStamp)) event.preventDefault()
   }
   // Leaving a channel for a menu or button ends its preview.
   const onFocus = (event: FocusEvent) => {
@@ -47,7 +47,7 @@ export const App = () => {
     window.addEventListener('keydown', onKey)
     window.addEventListener('focusin', onFocus)
     window.addEventListener('pointermove', onPointer, true)
-    document.addEventListener('visibilitychange', () => { if (document.hidden) dropPreview() })
+    document.addEventListener('visibilitychange', () => background(document.hidden))
     if (!setup()) void refreshStale()
   })
   onCleanup(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
@@ -58,14 +58,15 @@ export const App = () => {
   createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(() => { if (!focused()) focusFirst() }) }, { defer: true }))
   createEffect(on(view, () => setTimeout(() => { if (!focused() && !editing()) focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`)) }, 400), { defer: true }))
 
-  onCleanup(onAction((action) => {
+  onCleanup(onAction((action, repeat) => {
     if (setup()) {
-      return ['up', 'down', 'left', 'right'].includes(action) ? move(action as 'up') : action === 'back' ? (platform.exit(), true) : press(action)
+      return ['up', 'down', 'left', 'right'].includes(action) ? move(action as 'up') : action === 'back' ? (platform.exit(), true) : repeat || press()
     }
     if (leaving() && action === 'back') { setLeaving(false); return true }
     switch (action) {
       case 'up': case 'down': case 'left': case 'right': return move(action) || true
-      case 'ok': return press(action)
+      // Still held from whatever opened this; only a new press counts.
+      case 'ok': return repeat || press()
       case 'guide': go('guide'); return true
       case 'search': go('search'); return true
       case 'mute': toggleMute(); return true
@@ -86,7 +87,7 @@ export const App = () => {
     }
   }, 0))
   /** Cards handle Enter themselves to tell a press from a hold. */
-  const press = (_: string) => {
+  const press = () => {
     const el = focused()
     if (!el) return focusFirst()
     if (el.classList.contains('card') && !el.classList.contains('card--all')) return false

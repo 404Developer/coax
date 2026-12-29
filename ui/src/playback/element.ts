@@ -12,6 +12,9 @@ export abstract class ElementMedia implements Media {
   protected closed = false
   private wantsPlay = true
   private lastTime = -1
+  /** Sources send a burst first; that head start isn't the viewer lagging. */
+  private headStart = 3
+  private ticks = 0
   private lastMove = Date.now()
   private ticker: ReturnType<typeof setInterval>
 
@@ -21,7 +24,7 @@ export abstract class ElementMedia implements Media {
     v.autoplay = true
     v.setAttribute('playsinline', '')
     v.disableRemotePlayback = true
-    v.onplaying = () => { this.started = true; this.lastMove = Date.now(); events.playing() }
+    v.onplaying = () => this.begin()
     v.onwaiting = () => events.state({ buffering: true })
     v.onpause = () => { if (!this.closed) events.state({ paused: !this.wantsPlay }) }
     v.onplay = () => events.state({ paused: false })
@@ -33,6 +36,12 @@ export abstract class ElementMedia implements Media {
       this.fail(new StreamFailure(kind, kind === 'format' ? "This device can't play the channel's video format." : 'The stream was interrupted.'))
     }
     this.ticker = setInterval(() => this.tick(), 500)
+  }
+
+  protected begin() {
+    this.started = true
+    this.lastMove = Date.now()
+    this.events.playing()
   }
 
   protected fail(failure: StreamFailure) {
@@ -60,8 +69,9 @@ export abstract class ElementMedia implements Media {
     // Moving a playing element between hosts can pause it.
     if (paused && this.wantsPlay) void this.video.play().catch(() => {})
     const { start, end } = this.span()
+    if (++this.ticks < 12 && this.wantsPlay) this.headStart = Math.max(this.headStart, end - currentTime)
     this.events.state({
-      behind: Math.max(0, Math.round(end - currentTime - 3)),
+      behind: Math.max(0, Math.round(end - currentTime - this.headStart)),
       rewindable: Math.max(0, Math.floor(currentTime - start)),
       buffering: this.video.readyState < 3 && this.wantsPlay,
       soundOnly: this.video.videoWidth === 0 && currentTime - start > 3,

@@ -124,7 +124,7 @@ export const Theatre = () => {
           <p class="osd__channel"><span>{channel()?.number}</span>{channel()?.title}</p>
           <div class="osd__tags">
             <button type="button" class="live" classList={{ 'is-behind': main.behind > 8 }} tabindex="-1" onClick={() => player.control((m) => m.live())}>{main.behind > 8 ? `${main.behind} s behind` : 'Live'}</button>
-            <Tags items={[channel()?.quality, main.converted]} />
+            <Tags items={[channel()?.quality, main.converted, main.silent && 'No sound: format not supported here']} />
           </div>
           <h1>{current()?.title ?? channel()?.title}</h1>
           <p class="osd__when">{current() ? [span(current()!), current()!.episode].filter(Boolean).join(' · ') : channel()?.group}</p>

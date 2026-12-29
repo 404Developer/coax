@@ -1,29 +1,22 @@
-import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import type { Channel, HomeRow } from '../engine/types'
 import { headline, left, progress } from '../format'
 import { clock, dropPreview, modality, preview, setDetails, wantPreview, watch } from '../store'
+import { pressOrHold } from '../nav/keys'
 import { Art } from './art'
 import { Icon, Meter } from './brand'
 
 /** Holding OK (or right-click) opens details instead of playing. */
 export function pressable(play: () => void, more: () => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let held = false
-  onCleanup(() => clearTimeout(timer))
+  const ok = pressOrHold(play, more)
   return {
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key !== 'Enter') return
       e.preventDefault()
-      if (e.repeat || timer) return
-      held = false
-      timer = setTimeout(() => { held = true; more() }, 600)
+      ok.down(e.timeStamp, e.repeat)
     },
-    onKeyUp: (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || !timer) return
-      clearTimeout(timer)
-      timer = undefined
-      if (!held) play()
-    },
+    onKeyUp: (e: KeyboardEvent) => { if (e.key === 'Enter') ok.up(e.timeStamp) },
+    onBlur: ok.cancel,
     onClick: (e: MouseEvent) => { if (e.detail > 0) play() },
     onContextMenu: (e: MouseEvent) => { e.preventDefault(); more() },
   }

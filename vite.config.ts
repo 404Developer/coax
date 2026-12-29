@@ -16,6 +16,10 @@ export default defineConfig(({ mode }) => {
     plugins: [
       solid(),
       // Packaged webOS apps run from file://, where module scripts are blocked.
+      platform === 'android' && {
+        name: 'tv-viewport',
+        transformIndexHtml: (html: string) => html.replace('width=device-width, initial-scale=1', 'width=1920'),
+      },
       platform === 'webos' && {
         name: 'classic-script',
         transformIndexHtml: { order: 'post' as const, handler: (html: string) => html.replace(/<script type="module" crossorigin/g, '<script defer').replace(/<link rel="stylesheet" crossorigin/g, '<link rel="stylesheet"') },

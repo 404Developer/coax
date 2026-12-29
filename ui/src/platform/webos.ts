@@ -29,6 +29,11 @@ function startRelay(): Promise<string | null> {
   return relay
 }
 
+async function through(url: string, headers: Record<string, string>) {
+  const base = await startRelay()
+  return base && `${base}?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`
+}
+
 /**
  * Packaged apps can usually read other origins directly, but that differs
  * between webOS versions, so a refused request goes through the relay.
@@ -44,10 +49,10 @@ export function webosNet(direct: Net): Net {
           // Blocked or offline; the relay tells the two apart.
         }
       }
-      const base = await startRelay()
-      if (!base) return direct.get(url, headers)
-      return fetch(`${base}?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`)
+      const address = await through(url, headers)
+      return address ? fetch(address, { cache: 'no-store' }) : direct.get(url, headers)
     },
+    relay: through,
   }
 }
 

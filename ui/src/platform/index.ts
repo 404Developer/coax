@@ -13,7 +13,8 @@ export interface Platform {
   fullscreen?: { toggle(): Promise<void>; leave(): Promise<boolean> }
 }
 
-const direct: Net = { get: (url, headers) => fetch(url, { headers: strip(headers) }) }
+// The engine's own cache would write private links to disk.
+const direct: Net = { get: (url, headers) => fetch(url, { headers: strip(headers), cache: 'no-store' }) }
 
 /** Browsers refuse to set some headers; requests still work without them. */
 function strip(headers: Record<string, string>) {
@@ -48,7 +49,7 @@ async function android(): Promise<Platform> {
   // The shell answers this same-origin path, following redirects and sending
   // the headers a page may not set.
   const net: Net = {
-    get: (url, headers) => fetch(`/__net__?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`),
+    get: (url, headers) => fetch(`/__net__?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`, { cache: 'no-store' }),
   }
   return {
     name: 'android',

@@ -5,7 +5,7 @@ import { Icon, Loop, Meter, Tags } from '../components/brand'
 import { PreviewNote } from '../components/stage'
 import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
-import { onAction } from '../nav/keys'
+import { onAction, pressOrHold } from '../nav/keys'
 import { call, clock, details, dropPreview, go, modality, preview, revision, setDetails, state, theatre, wantPreview, watch } from '../store'
 
 const HALF = 1800
@@ -126,8 +126,8 @@ export const Guide = () => {
   }
   const more = () => channel() && setDetails({ channel: channel()!, programme: chosen() })
 
-  let held: ReturnType<typeof setTimeout> | undefined
-  onCleanup(onAction((action, repeat) => {
+  const ok = pressOrHold(activate, more)
+  onCleanup(onAction((action, repeat, at) => {
     if (action === 'red') { setOptions(true); return true }
     if (action === 'green') { go('search'); return true }
     if (action === 'yellow') { shiftDay(-1); return true }
@@ -151,22 +151,12 @@ export const Guide = () => {
         return true
       }
       case 'ok':
-        if (!repeat) {
-          clearTimeout(held)
-          held = setTimeout(() => { held = undefined; more() }, 600)
-        }
+        ok.down(at, repeat)
         return true
       case 'info': more(); return true
       default: return false
     }
   }, 5))
-  const release = (e: KeyboardEvent) => {
-    if (e.key !== 'Enter' || !held) return
-    clearTimeout(held)
-    held = undefined
-    activate()
-  }
-
   let wheel = 0
   const onWheel = (e: WheelEvent) => {
     e.preventDefault()
@@ -210,14 +200,14 @@ export const Guide = () => {
       <div class="guide__times">
         <button type="button" class="guide__filter" onClick={() => setOptions(true)}>{filter().name}</button>
         <div class="guide__ruler">
-          <For each={slots()}>{(at) => <span style={{ left: `${x(at)}rem`, opacity: clock() >= at && x(clock()) - x(at) < 9.5 ? 0 : 1 }}>{time(at)}</span>}</For>
+          <For each={slots()}>{(at) => <span style={{ left: `${x(at)}rem`, opacity: x(clock()) - x(at) > -2.2 && x(clock()) - x(at) < 9.5 ? 0 : 1 }}>{time(at)}</span>}</For>
           <Show when={clock() >= start() && clock() < end()}><i class="guide__now" style={{ left: `${x(clock())}rem` }} /></Show>
           <Show when={start() - floor() >= DAY - HALF * 2 || day(start(), clock()) !== 'Today'}><b class="guide__day">{day(start(), clock())}</b></Show>
         </div>
       </div>
       <div
         class="guide__grid" classList={{ 'is-active': active() || modality() === 'pointer' }} data-f data-default tabindex="-1" ref={grid} role="grid" aria-label="TV guide"
-        onFocus={() => setActive(true)} onBlur={() => { setActive(false); clearTimeout(held); held = undefined }} onKeyUp={release} onWheel={onWheel}
+        onFocus={() => setActive(true)} onBlur={() => { setActive(false); ok.cancel() }} onKeyUp={(e) => { if (e.key === 'Enter') ok.up(e.timeStamp) }} onWheel={onWheel}
       >
         <Show when={total() !== null} fallback={<div class="centre"><Loop /></div>}>
           <Show when={total()} fallback={<div class="centre centre--text"><p>{filter().list ? 'Save some channels and they appear here.' : 'No channels with guide data in this category.'}</p></div>}>
