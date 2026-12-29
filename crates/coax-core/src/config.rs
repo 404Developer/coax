@@ -82,6 +82,8 @@ pub struct Prefs {
     pub volume: f32,
     /// Look for newer versions of Coax.
     pub updates: bool,
+    /// Stop playing after this long without a key press. 0 is off.
+    pub sleep_after_min: u32,
 }
 
 impl Default for Prefs {
@@ -96,6 +98,7 @@ impl Default for Prefs {
             intro: false,
             volume: 1.0,
             updates: true,
+            sleep_after_min: 0,
         }
     }
 }

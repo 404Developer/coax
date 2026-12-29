@@ -114,6 +114,8 @@ export interface Prefs {
   intro: boolean
   volume: number
   updates: boolean
+  /** Minutes without a key press before playing stops. 0 is off. */
+  sleepAfterMin: number
 }
 
 export interface AppState {

@@ -108,6 +108,19 @@ fn home_offers_themed_rows_favourites_and_hidden_groups() {
 }
 
 #[test]
+fn the_sleep_timer_is_off_until_someone_chooses_it() {
+    let (mut core, _, _) = setup();
+    let after = |core: &mut Core| core.call("state", &json!({}), NOW).unwrap()["prefs"]["sleepAfterMin"].as_u64().unwrap();
+    assert_eq!(after(&mut core), 0);
+    // Settings saved before there was one, too.
+    let old: coax_core::config::Config = serde_json::from_value(json!({ "prefs": { "volume": 0.5 } })).unwrap();
+    assert_eq!((old.prefs.sleep_after_min, old.prefs.volume), (0, 0.5));
+    core.call("prefs.set", &json!({ "sleepAfterMin": 30 }), NOW).unwrap();
+    core.call("prefs.set", &json!({ "volume": 0.4 }), NOW).unwrap();
+    assert_eq!(after(&mut core), 30);
+}
+
+#[test]
 fn private_links_never_leave_through_state_or_logs() {
     let (mut core, a, b) = setup();
     let state = core.call("state", &json!({}), NOW).unwrap().to_string();

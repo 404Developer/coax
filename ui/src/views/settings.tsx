@@ -126,6 +126,10 @@ const Viewing = () => (
       <Toggle label="Sound in previews" help="Previews are silent while a channel plays in the corner." value={state.prefs.previewSound} onChange={(previewSound) => void setPrefs({ previewSound })} />
       <Choice label="Start a preview after" value={state.prefs.previewDelayMs} options={[[500, '0.5 s'], [800, '0.8 s'], [1500, '1.5 s'], [3000, '3 s']]} onChange={(previewDelayMs) => void setPrefs({ previewDelayMs })} />
     </Show>
+    <Choice
+      label="Sleep timer" help={`Stops playing when nobody has ${platform.tv ? 'pressed a button' : 'pressed a key or moved the mouse'} for this long. Coax asks a minute before.`}
+      value={state.prefs.sleepAfterMin} options={[[0, 'Off'], [30, '30 minutes'], [60, '1 hour'], [90, '90 minutes'], [120, '2 hours']]} onChange={(sleepAfterMin) => void setPrefs({ sleepAfterMin })}
+    />
     <Choice label="Clock" value={state.prefs.clock} options={[['auto', 'Automatic'], ['12', '12-hour'], ['24', '24-hour']]} onChange={(clock) => void setPrefs({ clock })} />
     <Toggle label="Play the full intro every time Coax starts" value={state.prefs.intro} onChange={(intro) => void setPrefs({ intro })} />
   </div>
@@ -196,9 +200,9 @@ const KEYS: [string, string][] = platformKeys()
 
 function platformKeys(): [string, string][] {
   if (__PLATFORM__ === 'desktop' || __PLATFORM__ === 'web') {
-    return [['Arrow keys, Enter', 'Move and select'], ['Esc or Backspace', 'Back'], ['Page Up, Page Down', 'Previous or next channel'], ['Space', 'Pause'], ['F or F11', 'Full screen'], ['M, + and −', 'Mute and volume'], ['G and /', 'Guide and search'], ['Arrow keys in multiview', 'Choose which channel you hear'], ['Enter in multiview', 'Enlarge that channel'], ['0 to 9', 'Go to a channel number'], ['Hold Enter or right-click', 'Details']]
+    return [['Arrow keys, Enter', 'Move and select'], ['Esc or Backspace', 'Back'], ['Page Up, Page Down', 'Previous or next channel'], ['Space', 'Pause'], ['F or F11', 'Full screen'], ['M, + and −', 'Mute and volume'], ['G and /', 'Guide and search'], ['Arrow keys in multiview', 'Choose which channel you hear'], ['Enter in multiview', 'Enlarge that channel'], ['0 to 9', 'Go to a channel number'], ['0 on its own', 'Last channel'], ['Hold Enter or right-click', 'Details']]
   }
-  return [['Arrows, OK', 'Move and select'], ['Hold OK', 'Details'], ['Back', 'Back, then stop the mini player'], ['Channel up and down', 'Previous or next channel'], ['Red, green', 'Guide categories and search'], ['Yellow, blue', 'Previous or next day in the guide'], ['0 to 9', 'Go to a channel number']]
+  return [['Arrows, OK', 'Move and select'], ['Hold OK', 'Details'], ['Back', 'Back, then stop the mini player'], ['Channel up and down', 'Previous or next channel'], ['Red, green', 'Guide categories and search'], ['Yellow, blue', 'Previous or next day in the guide'], ['0 to 9', 'Go to a channel number'], ['0 on its own', 'Last channel']]
 }
 
 const UpdatePanel = () => {

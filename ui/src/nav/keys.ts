@@ -3,14 +3,14 @@
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'ok' | 'back'
   | 'playpause' | 'play' | 'pause' | 'stop' | 'rewind' | 'forward'
-  | 'chup' | 'chdown' | 'guide' | 'info' | 'search' | 'mute' | 'fullscreen' | 'volup' | 'voldown'
+  | 'chup' | 'chdown' | 'last' | 'guide' | 'info' | 'search' | 'mute' | 'fullscreen' | 'volup' | 'voldown'
   | 'red' | 'green' | 'yellow' | 'blue'
   | `digit${number}`
 
 const BY_KEY: Record<string, Action> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', GoBack: 'back',
   BrowserBack: 'back', MediaPlayPause: 'playpause', MediaPlay: 'play', MediaPause: 'pause', MediaStop: 'stop',
-  MediaRewind: 'rewind', MediaFastForward: 'forward', PageUp: 'chup', PageDown: 'chdown', ChannelUp: 'chup', ChannelDown: 'chdown',
+  MediaRewind: 'rewind', MediaFastForward: 'forward', PageUp: 'chup', PageDown: 'chdown', ChannelUp: 'chup', ChannelDown: 'chdown', MediaLast: 'last',
   Guide: 'guide', Info: 'info', ColorF0Red: 'red', ColorF1Green: 'green', ColorF2Yellow: 'yellow', ColorF3Blue: 'blue',
 }
 

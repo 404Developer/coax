@@ -157,6 +157,7 @@ class MainActivity : Activity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN to "chdown",
             KeyEvent.KEYCODE_PAGE_UP to "chup",
             KeyEvent.KEYCODE_PAGE_DOWN to "chdown",
+            KeyEvent.KEYCODE_LAST_CHANNEL to "last",
             KeyEvent.KEYCODE_GUIDE to "guide",
             KeyEvent.KEYCODE_INFO to "info",
             KeyEvent.KEYCODE_SEARCH to "search",

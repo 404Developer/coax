@@ -6,8 +6,9 @@ import { PinPrompt } from './components/pin'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
+import { drowsiness } from './sleep'
 import {
-  arrival, back, background, clock, details, dropPreview, go, loadArrived, lockUp, main, modality, openGuide, openPlayer, pairCode, picking, pinAsk, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
+  arrival, back, background, clock, details, dropPreview, go, lastChannel, loadArrived, lockUp, main, modality, openGuide, openPlayer, pairCode, picking, pinAsk, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -39,11 +40,29 @@ export const App = () => {
   const [setup, setSetup] = createSignal(!state.providers.length)
   const [leaving, setLeaving] = createSignal(false)
 
-  let touched = Date.now()
-  createEffect(on(clock, () => { if (state.lock.open && !playing() && Date.now() - touched > LEFT_ALONE_MS) void lockUp() }, { defer: true }))
+  // Not the time of day, which a TV may correct while someone is watching.
+  let touched = performance.now()
+  const [sleep, setSleep] = createSignal<'asking' | 'stopped' | null>(null)
+  const touch = () => { touched = performance.now(); setSleep(null) }
+  createEffect(on(clock, () => {
+    const idle = performance.now() - touched
+    if (state.lock.open && !playing() && idle > LEFT_ALONE_MS) void lockUp()
+    // A TV app in the background has stopped already.
+    if (!playing() || (platform.tv && document.hidden)) return void setSleep((was) => (was === 'stopped' ? was : null))
+    const mood = drowsiness(idle, state.prefs.sleepAfterMin)
+    if (mood === 'asleep') stopWatching()
+    setSleep(mood === 'asleep' ? 'stopped' : mood === 'asking' ? 'asking' : null)
+  }, { defer: true }))
+  /** The key that answers the sleep timer does nothing else. */
+  const onAnswer = (event: KeyboardEvent) => {
+    const asked = sleep() === 'asking'
+    touch()
+    if (!asked) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
 
   const onKey = (event: KeyboardEvent) => {
-    touched = Date.now()
     const typing = editing()
     const action = actionOf(event, typing)
     if (!action) return
@@ -63,7 +82,7 @@ export const App = () => {
     // Layout changes under a resting mouse also fire move events.
     if (Math.abs(event.screenX - last[0]) + Math.abs(event.screenY - last[1]) < 4) return
     last = [event.screenX, event.screenY]
-    touched = Date.now()
+    touch()
     if (modality() !== 'pointer') { setModality('pointer'); dropPreview() }
   }
   /** The mouse's own Back button. */
@@ -74,15 +93,17 @@ export const App = () => {
   }
   onMount(() => {
     onCleanup(watchKeys(window))
+    window.addEventListener('keydown', onAnswer, true)
+    window.addEventListener('pointerdown', touch, true)
     window.addEventListener('mousedown', onSide)
     window.addEventListener('mouseup', onSide)
     window.addEventListener('keydown', onKey)
     window.addEventListener('focusin', onFocus)
     window.addEventListener('pointermove', onPointer, true)
-    document.addEventListener('visibilitychange', () => background(document.hidden))
+    document.addEventListener('visibilitychange', () => { if (platform.tv) touch(); background(document.hidden) })
     if (!setup()) void refreshStale()
   })
-  onCleanup(() => { window.removeEventListener('mousedown', onSide); window.removeEventListener('mouseup', onSide); window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
+  onCleanup(() => { window.removeEventListener('keydown', onAnswer, true); window.removeEventListener('pointerdown', touch, true); window.removeEventListener('mousedown', onSide); window.removeEventListener('mouseup', onSide); window.removeEventListener('keydown', onKey); window.removeEventListener('focusin', onFocus); window.removeEventListener('pointermove', onPointer, true) })
   createEffect(() => { document.body.dataset.modality = modality() })
   createEffect(() => { document.body.classList.toggle('in-theatre', theatre()) })
   // A preview turned away while the main channel was starting gets another go.
@@ -110,6 +131,7 @@ export const App = () => {
       case 'up': case 'down': case 'left': case 'right': return move(action) || true
       // Still held from whatever opened this; only a new press counts.
       case 'ok': return repeat || press()
+      case 'last': if (!picking()) void lastChannel(); return true
       case 'guide': openGuide(); return true
       case 'search': go('search'); return true
       case 'mute': toggleMute(); return true
@@ -141,8 +163,9 @@ export const App = () => {
   // Native remotes report Back outside the page's own key events.
   ;(window as unknown as { coaxAction?: (action: Action) => boolean }).coaxAction = (action) => {
     setModality('keys')
-    touched = Date.now()
-    return (editing() && stopEditing(action)) || dispatch(action)
+    const asked = sleep() === 'asking'
+    touch()
+    return asked || (editing() && stopEditing(action)) || dispatch(action)
   }
 
   return (
@@ -181,7 +204,11 @@ export const App = () => {
       </Show>
       <Show when={pinAsk()} keyed>{(ask) => <PinPrompt task={ask.task} done={ask.done} />}</Show>
       <Show when={pairCode()}>{(code) => <PairPrompt code={code()} />}</Show>
-      <Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>
+      <Show when={sleep()} fallback={<Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>}>
+        <div class="toast" role="status">
+          {sleep() === 'stopped' ? 'The sleep timer stopped playing.' : `Still watching? Coax stops in a minute. ${platform.tv ? 'Press any button' : 'Press a key or move the mouse'} to carry on.`}
+        </div>
+      </Show>
     </>
   )
 }

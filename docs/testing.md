@@ -16,12 +16,12 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 69 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+- **Core, 70 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data,
   pairing with right, wrong and tampered codes, finding the login in playlist and channel links,
   reading a provider's account page, and the PIN: a locked channel is looked for in all 13 places one can
   turn up, and guessing, changing, removing and forgetting the PIN are tried.
-- **Playback, remote, Back, pairing, plan dates and version numbers, 58 tests:** connection limits, previews and their sound, reconnecting, fallback
+- **Playback, remote, Back, pairing, plan dates, the sleep timer and version numbers, 62 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
@@ -50,13 +50,14 @@ extra ones as real services do.
 | A second provider added in Settings, restart, edit, remove; no private links in the app's files | Pass | Pass | Pass | Pass |
 | What a provider says about the plan: end date, a limit that follows the plan or stays as chosen, a plan that has ended. From an Xtream login and from the channel links of a playlist | Pass | Pass | Pass | Pass |
 | Search, details, saving, channel keys, number keys | Pass | Pass | Pass | Pass |
+| Last channel, by the button in the player, by 0 and by a remote's own Last button, also after a restart. The sleep timer: off by default, the question a minute before, a key that only answers it, and stopping, which gives the stream back. The page's clock was moved forward for this | Pass | Pass | Pass | Pass, without video |
 | Coming back to the same channel after watching, saving or a data update, including far down a long list | Pass | Pass | Pass | Pass |
 | A mistyped guide link is explained, and correcting it works | Pass | Pass | Pass | Pass |
 | Filling in a form with only the remote | Edited directly | Pass, with the on-screen keyboard open | Pass | Pass |
 | Pairing: found without typing an address, a wrong code, declining on the TV, pairing again, cancelling on the computer; links stay masked on the TV | Pass, with the webOS files | Pass, with the Windows app | Pass, with the Windows app | Pass, with the Windows app |
 | Sending to another computer, both ways round: from a Mac to a Windows PC and back, a wrong code, declining, and two Windows PCs before and after it is allowed. Two copies of the app on one computer play the parts | Pass | A TV | A TV | A TV |
 | The PIN: choosing one by number keys and by arrows, a locked category and a locked source, wrong PINs, locking again while a locked channel plays, number keys, restarting, half an hour unused, and a forgotten PIN | Pass | Pass, also after leaving the app | Pass, also after leaving the app | Pass, without video |
-| 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
+| 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 7 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
 
 The Mac app passes the same scenarios, with 8 channels at once and 100,015 channels loaded in 0.4 s.
@@ -129,4 +130,5 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 - The Android emulator itself crashed several times: in its emulated hardware decoder on a real
   stream, and in its software graphics during long runs. With software decoding and the PC's graphics
   card (`-feature -HardwareDecoder -gpu host`) the whole set passed in one go. Coax reconnects if a
-  picture freezes for ten seconds.
+  picture freezes for ten seconds. Its network sometimes loses single bytes of a long download, also
+  without Coax, so the test with 100,015 channels loads them over the debugging link.

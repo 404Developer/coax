@@ -7,6 +7,12 @@ import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, o
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
 
+/** Lets time pass as the page sees it, without anyone touching it. */
+const wait = (page, minutes) => page.eval(`void (() => {
+  if (window.later === undefined) { const real = performance.now.bind(performance); window.later = 0; performance.now = () => real() + window.later }
+  window.later += ${minutes} * 60000
+})()`)
+
 export const scenarios = {
   async 'first run, home and guide'({ page, mock, shot, note, kind }) {
     await firstRun(page)
@@ -601,6 +607,74 @@ export const scenarios = {
     await shot('saved')
   },
 
+  async 'last channel and the sleep timer'({ page, mock, shot, kind, restart }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    const on = async (name) => {
+      await until(name, async () => (await text(page, '.osd__channel')).includes(name))
+      if (page.codecs !== false) await moving(page, '.theatre')
+    }
+    const notice = () => text(page, '.toast')
+    await openChannel(page, 'Meridian One')
+    await on('Meridian One')
+    assert.ok(await page.eval(`document.querySelector('.theatre [aria-label="Last channel"]').disabled`), 'nothing to go back to yet')
+    await page.key('0')
+    await until('an explanation', async () => /no other channel/.test(await notice()))
+    await openChannel(page, 'Little Acorns')
+    await on('Little Acorns')
+    await page.key('0')
+    await on('Meridian One')
+    await press(page, 'Last channel', '.theatre')
+    await on('Little Acorns')
+    // From a number to a channel, a 0 inside it is just a 0.
+    for (const digit of '101') await page.key(digit)
+    await on('Meridian One')
+    await until('no message in the way', async () => (await notice()) === '')
+    await shot('player')
+    if (kind !== 'web') assert.ok((await mock.stats()).peak <= (page.codecs === false ? 2 : 1), 'going back closes the other channel first')
+    page = await restart()
+    await until('Home after a restart', () => has(page, '.home .card'), 20000)
+    await openChannel(page, 'Northline Sport')
+    await on('Northline Sport')
+    // Some remotes have a button of their own for it.
+    await page.key('MediaLast')
+    await on('Meridian One')
+
+    // Off, it leaves a channel on all night.
+    await wait(page, 600)
+    await sleep(6500)
+    assert.equal(await notice(), '')
+    assert.ok(await has(page, '.theatre'))
+    await press(page, 'Mini player', '.theatre')
+    await press(page, 'Settings', '.header')
+    await press(page, 'Viewing', '.side')
+    const chosen = () => text(page, '[aria-label="Sleep timer"] .is-active')
+    assert.equal(await chosen(), 'Off')
+    await press(page, '30 minutes', '[aria-label="Sleep timer"]')
+    await until('the choice', async () => (await chosen()) === '30 minutes')
+    await shot('settings')
+    await openChannel(page, 'Northline Sport')
+    await on('Northline Sport')
+    await wait(page, 29.2)
+    await until('the question', async () => /Still watching/.test(await notice()), 8000)
+    await shot('asking')
+    // The key that answers does nothing else: Back would have left the player.
+    await sleep(5500)
+    await page.key('Escape')
+    await until('the question to go', async () => (await notice()) === '')
+    await sleep(5500)
+    assert.ok(await has(page, '.theatre'), 'the answer kept it on')
+    assert.equal(await notice(), '')
+    await wait(page, 30)
+    await until('it to stop', async () => !(await has(page, '.theatre')), 8000)
+    assert.match(await notice(), /sleep timer stopped/)
+    assert.equal(await has(page, '.dock'), false)
+    await until('the stream to be given back', async () => (await mock.stats()).open === 0)
+    await shot('stopped')
+    await page.key('ArrowDown')
+    await until('the message to go', async () => (await notice()) === '')
+  },
+
   async 'back to where you were'({ page, mock, shot, note }) {
     const here = async () => (await focusedName(page)).split(',')[0]
     const tab = () => page.eval(`document.querySelector('.view').className.split('--')[1]`)
@@ -922,9 +996,8 @@ export const scenarios = {
     await grid(page, 'Meridian')
     assert.match(await side(page), /Films/)
     // Nobody touches it for half an hour.
-    await page.eval(`void (() => { const real = Date.now; window.later = 31 * 60000; Date.now = () => real.call(Date) + window.later })()`)
+    await wait(page, 31)
     await until('it to close by itself', async () => /Harbour TV/.test(await side(page)) && !/Films/.test(await side(page)), 12000)
-    await page.eval('void (window.later = 0)')
 
     // Forgotten: the PIN goes, and the source with it.
     await press(page, 'Settings', '.header')
@@ -1150,7 +1223,9 @@ export const scenarios = {
     assert.equal(await page.eval('document.activeElement.innerText.trim()'), 'Update now', 'with the highlight still on it')
   },
 
-  async 'a very large playlist'({ page, mock, note }) {
+  async 'a very large playlist'({ page, mock, note, app }) {
+    // One lost byte in 11 MB fails the download, as it should.
+    if (app.link) mock.url = app.link(mock)
     await firstRun(page)
     await fill(page, 'Name', 'Bulk')
     await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u?extra=100000`)

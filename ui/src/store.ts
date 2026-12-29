@@ -17,7 +17,7 @@ export let player: PlaybackManager
 
 const [state, setState] = createStore<AppState>({
   providers: [], adapters: [], favourites: [], recents: [], lock: { pin: false, open: false, on: [] },
-  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true },
+  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true, sleepAfterMin: 0 },
 })
 const [main, setMain] = createStore<MainState>({} as MainState)
 const [preview, setPreview] = createStore<PreviewState>({ channel: null, playing: false, refusal: null })
@@ -360,6 +360,20 @@ export async function zap(step: 1 | -1) {
   zapTimer = setTimeout(() => watch(chosen), 350)
 }
 let zapTimer: ReturnType<typeof setTimeout>
+
+/** The channel watched before the one in front. Coax remembers it after a restart too. */
+export async function lastWatched(): Promise<Channel | undefined> {
+  const { items } = await call<{ items: Channel[] }>('channels', { list: 'recents', limit: 20 })
+  const taken = tiles.filter((t) => t.id !== front()).map((t) => t.channel)
+  return items.find((c) => c.id !== playing()?.id && !taken.includes(c.id))
+}
+
+/** Goes back to it, so that doing this again returns here. */
+export async function lastChannel() {
+  const channel = await lastWatched()
+  if (channel) watch(channel)
+  else say('There’s no other channel to go back to yet')
+}
 
 /** A TV app in the background gives its streams back, and picks up on return. */
 export function background(hidden: boolean) {

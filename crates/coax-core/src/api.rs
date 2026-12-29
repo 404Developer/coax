@@ -659,6 +659,7 @@ impl Core {
         let mut prefs: Prefs = serde_json::from_value(merged).map_err(|_| "That setting is not valid.".to_string())?;
         prefs.preview_delay_ms = prefs.preview_delay_ms.clamp(300, 5000);
         prefs.volume = prefs.volume.clamp(0.0, 1.0);
+        prefs.sleep_after_min = prefs.sleep_after_min.min(24 * 60);
         self.config.prefs = prefs;
         self.dirty = true;
         serde_json::to_value(&self.config.prefs).map_err(|e| e.to_string())

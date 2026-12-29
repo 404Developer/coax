@@ -7,8 +7,8 @@ import { onAction, type Action } from '../nav/keys'
 import type { TileState } from '../playback/manager'
 import { split } from '../playback/wall'
 import {
-  back, call, channelOn, clock, details, focusTile, front, main, modality, multi, muted, openGuide, openPicker, openPlayer, picking, platform, player, playing, previous,
-  removeTile, setDetails, setSolo, setVolume, solo, state, stopWatching, theatre, tiles, toggleFavourite, toggleMute, watch, zap,
+  back, call, channelOn, clock, details, focusTile, front, lastChannel, lastWatched, main, modality, multi, muted, openGuide, openPicker, openPlayer, picking, platform, player, playing, previous,
+  removeTile, revision, setDetails, setSolo, setVolume, solo, state, stopWatching, theatre, tiles, toggleFavourite, toggleMute, watch, zap,
 } from '../store'
 
 const HIDE_AFTER = 5000
@@ -101,6 +101,8 @@ export const Theatre = () => {
   const current = () => info.latest?.channel.id === channel()?.id ? info.latest?.channel.now : channel()?.now
   const next = () => info.latest?.channel.id === channel()?.id ? info.latest?.channel.next : channel()?.next
 
+  const [last] = createResource(() => [channel()?.id, revision()], lastWatched)
+
   let timer: ReturnType<typeof setTimeout>
   const wake = () => {
     setShown(true)
@@ -144,6 +146,8 @@ export const Theatre = () => {
   }
   let digits: ReturnType<typeof setTimeout>
   const digit = (n: string) => {
+    // No channel number starts with 0, so on its own it is the way back.
+    if (n === '0' && !typed()) return void lastChannel()
     setTyped((t) => (t + n).slice(-5))
     clearTimeout(digits)
     digits = setTimeout(async () => {
@@ -256,6 +260,7 @@ export const Theatre = () => {
           <Meter value={current() ? progress(current()!, clock()) : 1} knob={!!current()} />
           <div class="osd__row">
             <div class="controls" data-nav="row">
+              <Button label="Last channel" icon="last" kind="round" disabled={!last.latest} onPress={() => void lastChannel()} />
               <Button label="Back 10 seconds" icon="back10" kind="round" disabled={main.rewindable < 5} onPress={() => player.control((m) => m.seek(-10))} />
               <Button label={main.paused ? 'Play' : 'Pause'} icon={main.paused ? 'play' : 'pause'} kind="ring" default onPress={pauseToggle} />
               <Button label="Go to live" icon="live" kind="round" disabled={main.behind <= 8} onPress={() => player.control((m) => m.live())} />

@@ -16,6 +16,8 @@ links, and it isn't tied to any provider.
 - **Several sources at once**, each with its own guide links, refresh times and limits
 - **Send your sources** to a TV or another computer, with no typing there
 - **PIN lock** for whole sources or single categories
+- **Last channel:** one press flips between two channels
+- **Sleep timer** that stops playing when you've dozed off. It's off until you turn it on
 
 ![Multiview, with eight channels playing and a ring around the one you hear](docs/images/multiview.jpg)
 
@@ -65,7 +67,7 @@ LG only allows apps from outside its store in Developer Mode.
 
 Developer Mode runs out after a while and removes such apps. Extend it in the Developer Mode app.
 
-> The webOS app has been tested in the browser engines those TVs use, but not yet on a TV.
+> The webOS app has been tested in the browser engines those TVs use. On a real TV it has only been tried briefly.
 > [Testing](docs/testing.md) says exactly what was and wasn't checked.
 
 ## Add a source
@@ -132,6 +134,16 @@ typed the PIN in Settings, it closes when you leave Settings.
 The PIN keeps others in the house out of those channels. It is no protection from someone who can read
 the device's files.
 
+## Sleep timer
+
+Off until you choose a time in **Settings > Viewing**: 30 minutes, 1 hour, 90 minutes or 2 hours. It counts
+from the last time anyone pressed a button or moved the mouse, so it doesn't cut you off while you're using
+Coax. A minute before, Coax asks whether you're still watching, and any button keeps it playing. Volume
+buttons that the TV handles itself don't count, because Coax can't see them.
+
+When it stops, your provider's stream is free again and the TV can go to its own screensaver or standby.
+Coax doesn't switch the TV off.
+
 ## Updates
 
 Coax looks for a new version once a day and puts a dot on **Settings** when there is one. Open
@@ -170,6 +182,7 @@ on Windows, fewer on most Android TVs, and one on LG TVs, where multiview isn't 
 | Programme details | Hold OK, or Info | Hold Enter, right-click or I |
 | Back to where you were | Back | Esc, Backspace, the arrow button or the mouse’s Back button |
 | Change channel | CH up and down, or number keys | Page Up and Page Down, or number keys |
+| Last channel | 0, or the two arrows in the player. On Android TV also the remote's own Last button, if it has one | 0 |
 | Pause, stop | Play/Pause, Stop | Space |
 | Guide, search | Guide, or **TV guide** in the player | G, / |
 | Guide: options, search, day before, day after | Red, green, yellow, blue | |

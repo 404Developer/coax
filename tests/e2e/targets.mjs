@@ -229,7 +229,7 @@ async function asWebos(exe, codecs, { pairPort } = {}) {
 
 const APP = 'app.coaxtv.player'
 const REMOTE = {
-  ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Enter: 23, Escape: 4, PageUp: 166, PageDown: 167, MediaStop: 86, g: 172, '/': 84,
+  ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Enter: 23, Escape: 4, PageUp: 166, PageDown: 167, MediaLast: 229, MediaStop: 86, g: 172, '/': 84,
   ...Object.fromEntries([...'0123456789'].map((n) => [n, 7 + Number(n)])),
 }
 
@@ -299,11 +299,16 @@ async function onAndroid() {
   let door
   return {
     reach: (p) => `http://10.0.2.2:${p}`,
+    /** The debugging link instead of the emulator's own network, which can lose single bytes of a long download. */
+    link(mock) {
+      run('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`)
+      return `http://127.0.0.1:${mock.port}`
+    },
     /** Puts the device on one network with this computer: the same provider link works on both. */
     async join(mock) {
-      run('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`)
+      const url = this.link(mock)
       if (run('get-serialno').toString().startsWith('emulator-')) door = await carryIn(run)
-      return { url: `http://127.0.0.1:${mock.port}`, pairPort: door?.pairPort ?? 26290 }
+      return { url, pairPort: door?.pairPort ?? 26290 }
     },
     async open() {
       port = await freePort()
