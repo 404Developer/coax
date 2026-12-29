@@ -7,13 +7,14 @@ import { PreviewNote } from '../components/stage'
 import { headline, left, progress, span, time } from '../format'
 import { focused, focusFirst } from '../nav/focus'
 import { call, clock, dropPreview, go, modality, preview, revision, setDetails, theatre, toggleFavourite, wantPreview, watch } from '../store'
+import { steady } from '../steady'
 
 const region = () => (navigator.language.split('-')[1] ?? '').toUpperCase()
 
 export const Home = () => {
   let rows!: HTMLDivElement
   let host: HTMLDivElement | undefined
-  const [home] = createResource(revision, () => call<{ hero: Channel[]; rows: HomeRow[] }>('home', { region: region() }))
+  const [home] = createResource(revision, () => call<{ hero: Channel[]; rows: HomeRow[] }>('home', { region: region() }), { storage: steady })
   const [picked, setPicked] = createSignal<Channel | null>(null)
   const [turn, setTurn] = createSignal(0)
   const [top, setTop] = createSignal(0)

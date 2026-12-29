@@ -5,7 +5,7 @@ Version 0.1.0, 28 December 2026, on one Windows 11 PC. **Nothing has been tested
 | | Tested on | Not tested |
 | --- | --- | --- |
 | Windows | The release program and its installer, Windows 11 | Windows 10, other graphics cards |
-| Android TV | Android 16 TV emulator with real remote key events, software video decoding | Real TVs and boxes, their hardware decoders, Dolby passthrough |
+| Android TV | Android 16 TV emulator with remote key events, software video decoding. The signed release was also set up and watched with only the remote. | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
 
 The two old Chromium builds have no H.264 or AAC, so they check the interface, storage, sources,
@@ -13,10 +13,11 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 42 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+- **Core, 43 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data.
-- **Playback and remote, 26 tests:** connection limits, previews, reconnecting, fallback players, a
-  random-use test that checks the limit is never passed, key mapping, press against hold.
+- **Playback and remote, 29 tests:** connection limits, previews, reconnecting, fallback players, a
+  random-use test that checks the limit is never passed, key mapping, press against hold,
+  remotes whose held keys look like new presses.
 - **Windows host, 3 tests:** nothing private on disk in plain text, damaged files rejected, conversion rules.
 
 ## The apps, driven end to end
@@ -34,6 +35,8 @@ extra ones as real services do.
 | Other devices using the account's streams | Pass | Pass | Pass | Needs video |
 | A second provider added in Settings, restart, edit, remove; no private links in the app's files | Pass | Pass | Pass | Pass |
 | Search, details, saving, channel keys, number keys | Pass | Pass | Pass | Pass |
+| Coming back to the same channel after watching, saving or a data update, including far down a long list | Pass | Pass | Pass | Pass |
+| A mistyped guide link is explained, and correcting it works | Pass | Pass | Pass | Pass |
 | Filling in a form with only the remote | Edited directly | Pass, with the on-screen keyboard open | Pass | Pass |
 | 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
@@ -72,6 +75,7 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 - **Android TV:** raw MPEG-TS can be paused but not rewound. HLS can. The system may keep the Guide button.
 - **webOS:** one video at a time, so previews stop while a channel plays in the corner. LG removes
   Developer Mode apps when the mode runs out.
-- An emulated hardware decoder in the Android emulator froze and then crashed the emulator on a real
-  stream. Software decoding played the same source without trouble. Coax reconnects if a picture
-  freezes for ten seconds.
+- The Android emulator itself crashed several times: in its emulated hardware decoder on a real
+  stream, and in its software graphics during long runs. With software decoding and the PC's graphics
+  card (`-feature -HardwareDecoder -gpu host`) the whole set passed in one go. Coax reconnects if a
+  picture freezes for ten seconds.

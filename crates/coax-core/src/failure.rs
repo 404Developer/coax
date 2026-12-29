@@ -44,6 +44,15 @@ pub fn explain(kind: Kind) -> &'static str {
     }
 }
 
+/// The same failures when fetching a playlist or a guide instead of a channel.
+pub fn explain_download(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Missing => "Nothing was found at this link. Check that it's correct.",
+        Kind::Server => "The source is having trouble right now. Try again later.",
+        _ => explain(kind),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,5 +66,12 @@ mod tests {
         assert_eq!(classify(404, "", true), Kind::Missing);
         assert_eq!(classify(502, "", true), Kind::Server);
         assert_eq!(classify(0, "", false), Kind::Offline);
+    }
+
+    #[test]
+    fn downloads_are_not_described_as_channels() {
+        for kind in [Kind::Limit, Kind::Auth, Kind::Missing, Kind::Server, Kind::Offline] {
+            assert!(!explain_download(kind).contains("channel"), "{kind:?}");
+        }
     }
 }

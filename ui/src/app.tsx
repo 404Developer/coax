@@ -2,10 +2,10 @@ import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch
 import { Loop } from './components/brand'
 import { Header } from './components/header'
 import { Sheet } from './components/sheet'
-import { focus, focused, focusFirst, move } from './nav/focus'
-import { actionOf, dispatch, onAction, type Action } from './nav/keys'
+import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
+import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import {
-  background, details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
+  background, details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, revision, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -40,11 +40,12 @@ export const App = () => {
     if (modality() !== 'keys' && !typing) setModality('keys')
     if (typing && action === 'ok') return
     if (typing && stopEditing(action)) return event.preventDefault()
-    if (dispatch(action, event.repeat, event.timeStamp)) event.preventDefault()
+    if (dispatch(action, isRepeat(event), event.timeStamp)) event.preventDefault()
   }
   // Leaving a channel for a menu or button ends its preview.
   const onFocus = (event: FocusEvent) => {
     const el = event.target as HTMLElement
+    remember(el)
     if (modality() === 'keys' && !el.matches('.card:not(.card--all), .guide__grid')) dropPreview()
   }
   let last = [0, 0]
@@ -55,6 +56,7 @@ export const App = () => {
     if (modality() !== 'pointer') { setModality('pointer'); dropPreview() }
   }
   onMount(() => {
+    onCleanup(watchKeys(window))
     window.addEventListener('keydown', onKey)
     window.addEventListener('focusin', onFocus)
     window.addEventListener('pointermove', onPointer, true)
@@ -66,7 +68,11 @@ export const App = () => {
   createEffect(() => { document.body.classList.toggle('in-theatre', theatre()) })
   // A preview turned away while the main channel was starting gets another go.
   createEffect(on(() => main.phase, (phase) => { if (phase === 'playing' && !theatre()) retryPreview() }, { defer: true }))
-  createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(() => { if (!focused()) focusFirst() }) }, { defer: true }))
+  createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(resume) }, { defer: true }))
+  // New data can take away the very item the viewer was on.
+  createEffect(on(revision, () => setTimeout(() => {
+    if (modality() === 'keys' && !setup() && !theatre() && !details() && !editing()) resume()
+  }, 400), { defer: true }))
   createEffect(on(view, () => setTimeout(() => { if (!focused() && !editing()) focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`)) }, 400), { defer: true }))
 
   onCleanup(onAction((action, repeat) => {

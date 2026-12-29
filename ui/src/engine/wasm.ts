@@ -101,7 +101,7 @@ export class WasmEngine implements Engine {
     } catch {
       throw new Error("Coax couldn't reach the source. Check the connection.")
     }
-    if (!response.ok) throw new Error((await this.failure(response.status, '', false)).message)
+    if (!response.ok) throw new Error((await this.failure(response.status, '', false, true)).message)
     const reader = response.body!.getReader()
     const pending: Promise<void>[] = []
     let bytes = 0
@@ -172,8 +172,8 @@ export class WasmEngine implements Engine {
     await this.persist()
   }
 
-  private failure(status: number, body: string, othersOpen: boolean) {
-    return this.core<{ kind: StreamFailure['kind']; message: string }>('failure', { status, body, othersOpen })
+  private failure(status: number, body: string, othersOpen: boolean, download = false) {
+    return this.core<{ kind: StreamFailure['kind']; message: string }>('failure', { status, body, othersOpen, download })
   }
 
   async open(channel: string, options: OpenOptions): Promise<OpenedStream> {

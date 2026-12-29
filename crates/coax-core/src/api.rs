@@ -271,7 +271,9 @@ impl Core {
                 let others = params.get("othersOpen").and_then(Value::as_bool).unwrap_or(false);
                 let body = params.get("body").and_then(Value::as_str).unwrap_or("");
                 let kind = failure::classify(number(params, "status", 0) as u16, body, others);
-                Ok(json!({ "kind": kind, "message": failure::explain(kind) }))
+                let download = params.get("download").and_then(Value::as_bool).unwrap_or(false);
+                let message = if download { failure::explain_download(kind) } else { failure::explain(kind) };
+                Ok(json!({ "kind": kind, "message": message }))
             }
             _ => Err(format!("Unknown request \"{method}\".")),
         }

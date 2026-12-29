@@ -260,6 +260,23 @@ export const scenarios = {
     await moving(page, '.theatre')
   },
 
+  async 'a mistyped guide link'({ page, mock }) {
+    await firstRun(page)
+    await fill(page, 'Name', 'Harbour TV')
+    await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u`)
+    await fill(page, 'Guide link', `${mock.url}/wrong/epg.xml`)
+    await press(page, 'Add source')
+    await until('Home without a guide', () => has(page, '.home .card'), 30000)
+    await press(page, 'Settings', '.header')
+    await until('the reason', async () => /Guide: Nothing was found at this link/.test(await text(page, '.source')), 15000)
+    assert.match(await text(page, '.source'), /15 channels/)
+    // Correcting the link is all it takes.
+    await press(page, 'Edit', '.source')
+    await fill(page, 'Guide link', `${mock.url}/harbour/${KEY}/epg.xml`)
+    await press(page, 'Save changes', 'form')
+    await until('the guide', async () => /Guide covers \d+/.test(await text(page, '.source')) && !(await has(page, '.form__error')), 20000)
+  },
+
   async 'a second provider, restart and removal'({ page, mock, shot, restart, files, archive, note, decoders, kind }) {
     await firstRun(page)
     await addHarbour(page, mock)
@@ -347,6 +364,80 @@ export const scenarios = {
     await press(page, 'Saved', '.header')
     await until('the saved channel', async () => /Northline Sport/.test(await text(page, '.grid')))
     await shot('saved')
+  },
+
+  async 'keeping your place'({ page, mock, note }) {
+    // The programme in a card's name can change at any minute; the channel can't.
+    const here = async () => (await focusedName(page)).split(',')[0]
+    const visit = async () => {
+      await page.key('Enter')
+      await until('the player', () => has(page, '.theatre'))
+      await sleep(1200)
+      await press(page, (await has(page, '.problem')) ? 'Keep browsing' : 'Mini player', '.theatre')
+      await sleep(900)
+    }
+    const save = async (label) => {
+      await page.hold()
+      await until('details', () => has(page, '.sheet'))
+      await press(page, label, '.sheet')
+      await sleep(700)
+      await page.key('Escape')
+      await until('details to close', async () => !(await has(page, '.sheet')))
+      await sleep(500)
+    }
+    await firstRun(page)
+    await fill(page, 'Name', 'Bulk')
+    await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u?extra=3000`)
+    await fill(page, 'Guide link', `${mock.url}/harbour/${KEY}/epg.xml`)
+    await press(page, 'Add source')
+    await until('Home', () => has(page, '.home .card'), 60000)
+    await until('the guide', async () => (await text(page, '.stage__text')).includes(' – '), 15000)
+
+    // Watching a channel from far down the list, and coming back to it.
+    await press(page, 'Channels', '.header')
+    await focusCard(page, 'Meridian One')
+    for (let i = 0; i < 12; i++) { await page.key('PageDown'); await sleep(120) }
+    await sleep(500)
+    const far = await here()
+    assert.match(far, /Bulk channel \d+/)
+    await visit()
+    assert.equal(await here(), far, 'back on the channel in the list')
+    await page.key('ArrowRight')
+    const beside = await here()
+    assert.match(beside, /Bulk channel \d+/)
+    assert.notEqual(beside, far)
+    await save('Save channel')
+    assert.equal(await here(), beside, 'saving keeps the place')
+    note(`stayed on ${far} and ${beside}`)
+
+    await press(page, 'Home', '.header')
+    await until('a card in focus', async () => { await page.key('ArrowDown'); return /\w/.test(await here()) })
+    await page.key('ArrowDown'); await page.key('ArrowDown'); await page.key('ArrowRight')
+    await sleep(500)
+    const card = await here()
+    assert.match(card, /\w/)
+    await visit()
+    assert.equal(await here(), card, 'back on the card on Home')
+
+    // An item that goes away hands over to its neighbour.
+    await save('Save channel')
+    await press(page, 'Saved', '.header')
+    await until('two saved channels', async () => (await count(page, '.grid .card:not(.card--blank)')) === 2)
+    await focusCard(page, card)
+    await save('Saved')
+    await until('one saved channel', async () => (await count(page, '.grid .card:not(.card--blank)')) === 1)
+    await sleep(600)
+    assert.equal(await here(), beside, 'on to the channel that is left')
+
+    await press(page, 'Settings', '.header')
+    await press(page, 'Categories', '.side')
+    const pin = `[].slice.call(document.querySelectorAll('.setrow')).find((r) => /^News/.test(r.innerText)).querySelector('button')`
+    await until('the categories', () => page.eval(`!!(${pin})`))
+    await page.eval(`${pin}.focus()`)
+    await page.key('Enter')
+    await until('the pin', () => page.eval(`${pin}.innerText.trim() === 'Pinned'`))
+    await sleep(700)
+    assert.equal(await page.eval(`document.activeElement === ${pin}`), true, 'still on the button that was pressed')
   },
 
   async 'a very large playlist'({ page, mock, note }) {

@@ -6,6 +6,7 @@ import { ago, count } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { call, clock, platform, refresh, reload, revision, say, setPrefs, state, work } from '../store'
+import { steady } from '../steady'
 import { SourceForm } from './source-form'
 
 type Section = 'sources' | 'viewing' | 'categories' | 'about'
@@ -110,7 +111,7 @@ const Viewing = () => (
 )
 
 const Categories = () => {
-  const [all, { refetch }] = createResource(revision, () => call<Category[]>('categories'))
+  const [all, { refetch }] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
   const change = async (id: string, key: 'hiddenGroups' | 'pinnedGroups', on: boolean) => {
     const rest = state.prefs[key].filter((g) => g !== id)
     await setPrefs({ [key]: on ? [...rest, id] : rest })

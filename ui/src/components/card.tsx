@@ -2,7 +2,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { Channel, HomeRow } from '../engine/types'
 import { headline, left, progress } from '../format'
 import { clock, dropPreview, modality, preview, setDetails, wantPreview, watch } from '../store'
-import { pressOrHold } from '../nav/keys'
+import { isRepeat, pressOrHold } from '../nav/keys'
 import { Art } from './art'
 import { Icon, Meter } from './brand'
 
@@ -13,7 +13,7 @@ export function pressable(play: () => void, more: () => void) {
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key !== 'Enter') return
       e.preventDefault()
-      ok.down(e.timeStamp, e.repeat)
+      ok.down(e.timeStamp, isRepeat(e))
     },
     onKeyUp: (e: KeyboardEvent) => { if (e.key === 'Enter') ok.up(e.timeStamp) },
     onBlur: ok.cancel,

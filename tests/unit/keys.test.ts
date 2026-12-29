@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { actionOf, dispatch, onAction, pressOrHold } from '../../ui/src/nav/keys'
+import { actionOf, dispatch, HeldKeys, onAction, pressOrHold } from '../../ui/src/nav/keys'
 
 const key = (key: string, keyCode = 0) => ({ key, keyCode, ctrlKey: false, metaKey: false, altKey: false })
 
@@ -74,5 +74,28 @@ describe('pressing and holding OK', () => {
     ok.cancel()
     ok.up(2050)
     expect([press.mock.calls.length, hold.mock.calls.length]).toEqual([0, 0])
+  })
+})
+
+describe('held keys', () => {
+  it('sees a hold through an Android WebView, which never flags repeats', () => {
+    const press = vi.fn(), hold = vi.fn()
+    const ok = pressOrHold(press, hold), keys = new HeldKeys()
+    for (const at of [1000, 1400, 1450, 1500, 1550, 1600, 1650, 1700]) ok.down(at, keys.down('Enter', at, false))
+    keys.up('Enter')
+    ok.up(1720)
+    expect([press.mock.calls.length, hold.mock.calls.length]).toEqual([0, 1])
+  })
+
+  it('counts quick presses one by one', () => {
+    const keys = new HeldKeys()
+    const flags = [1000, 1120, 1240].map((at) => { const again = keys.down('Enter', at, false); keys.up('Enter'); return again })
+    expect(flags).toEqual([false, false, false])
+  })
+
+  it('recovers when a release never arrives', () => {
+    const keys = new HeldKeys()
+    keys.down('Enter', 1000, false)
+    expect(keys.down('Enter', 4000, false)).toBe(false)
   })
 })

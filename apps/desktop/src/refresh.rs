@@ -41,7 +41,7 @@ async fn download(host: &Host, url: &str, head: HeaderMap, tx: mpsc::Sender<Resu
     let status = response.status();
     if !status.is_success() {
         host.log(&format!("download refused with status {status}"));
-        return Err(failure::explain(failure::classify(status.as_u16(), "", false)).into());
+        return Err(failure::explain_download(failure::classify(status.as_u16(), "", false)).into());
     }
     loop {
         match response.chunk().await {

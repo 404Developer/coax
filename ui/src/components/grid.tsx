@@ -1,8 +1,8 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { Channel } from '../engine/types'
 import { focus } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { modality } from '../store'
+import { modality, revision } from '../store'
 import { Card } from './card'
 import { Loop } from './brand'
 
@@ -13,6 +13,7 @@ const PAGE = 60
  * channels load a page at a time, so 40,000 behave like 40.
  */
 export const Grid = (props: {
+  /** What is listed. A new one starts at the top; new data for the same one doesn't. */
   source: string
   load: (offset: number, limit: number) => Promise<{ total: number; items: Channel[] }>
   empty: JSX.Element
@@ -24,6 +25,7 @@ export const Grid = (props: {
   const [size, setSize] = createSignal({ width: 1, height: 1, unit: 10 })
   const [top, setTop] = createSignal(0)
   let wanted = new Set<number>()
+  let turn = 0
 
   const measure = () => setSize({ width: root.clientWidth, height: root.clientHeight, unit: parseFloat(getComputedStyle(document.documentElement).fontSize) })
   onMount(() => {
@@ -41,28 +43,42 @@ export const Grid = (props: {
     return Array.from({ length: Math.max(0, last - first) }, (_, i) => first + i)
   }, [], { equals: (a, b) => a.length === b.length && a[0] === b[0] })
 
-  const fetchPage = async (page: number, key: string) => {
+  const fetchPage = async (page: number) => {
     if (wanted.has(page)) return
     wanted.add(page)
+    const mine = turn
     const { total, items } = await props.load(page * PAGE, PAGE)
-    if (key !== props.source) return
-    setTotal(total)
-    setPages((old) => ({ ...old, [page]: items }))
+    if (mine !== turn) return
+    batch(() => {
+      setTotal(total)
+      setPages((old) => ({ ...old, [page]: items }))
+    })
   }
-  createEffect(on(() => props.source, (key) => {
+  const pagesInView = () => {
+    const [rows, cols] = [visible(), columns()]
+    if (!rows.length) return [0]
+    const [first, last] = [Math.floor((rows[0] * cols) / PAGE), Math.floor(((rows[rows.length - 1] + 1) * cols - 1) / PAGE)]
+    return Array.from({ length: last - first + 1 }, (_, i) => first + i)
+  }
+  createEffect(on([() => props.source, revision], ([source], before) => {
+    turn++
     wanted = new Set()
-    setPages({})
-    setTotal(null)
+    if (source === before?.[0]) {
+      // Same list, newer data: what is on screen stays until its replacement arrives.
+      const near = pagesInView()
+      setPages((old) => Object.fromEntries(Object.entries(old).filter(([page]) => near.includes(Number(page)))))
+      return near.forEach((page) => void fetchPage(page))
+    }
+    batch(() => {
+      setPages({})
+      setTotal(null)
+      setTop(0)
+    })
     if (root) root.scrollTop = 0
-    setTop(0)
-    void fetchPage(0, key)
+    void fetchPage(0)
   }))
   createEffect(() => {
-    const [key, rows, cols] = [props.source, visible(), columns()]
-    if (!rows.length) return
-    for (let p = Math.floor((rows[0] * cols) / PAGE); p <= Math.floor(((rows[rows.length - 1] + 1) * cols - 1) / PAGE); p++) {
-      if (p * PAGE < (total() ?? 1)) void fetchPage(p, key)
-    }
+    for (const page of pagesInView()) if (page * PAGE < (total() ?? 1)) void fetchPage(page)
   })
   const at = (index: number) => pages()[Math.floor(index / PAGE)]?.[index % PAGE]
   const loaded = () => Object.keys(pages()).map(Number).sort((a, b) => a - b).flatMap((p) => pages()[p])

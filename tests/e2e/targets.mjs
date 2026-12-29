@@ -2,17 +2,23 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createProbe } from 'node:net'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { attach, sleep, until } from './cdp.mjs'
 
 const BROWSERS = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium-browser']
-let nextPort = 21000 + Math.floor(Math.random() * 20000)
-export const freePort = () => nextPort++
+/** The system knows which ports are free; several runs share this computer. */
+export const freePort = () => new Promise((done) => {
+  const probe = createProbe().listen(0, '127.0.0.1', () => {
+    const { port } = probe.address()
+    probe.close(() => done(port))
+  })
+})
 
 export async function startMock({ host = '127.0.0.1', args = [] } = {}) {
-  const port = freePort()
+  const port = await freePort()
   const child = spawn(process.execPath, ['tools/mock-provider/server.mjs', ...args], { env: { ...process.env, PORT: String(port), HOST: host }, stdio: ['ignore', 'pipe', 'inherit'] })
   await new Promise((ready, fail) => {
     child.stdout.on('data', (text) => String(text).includes('ready') && ready())
@@ -49,7 +55,7 @@ async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.fin
   const url = file ? `file:///${resolve(`dist/${build}/index.html`).replace(/\\/g, '/')}${query}` : `http://127.0.0.1:${server.address().port}/${query}`
   let child
   const open = async () => {
-    const port = freePort()
+    const port = await freePort()
     child = spawn(exe, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
       // A window another one covers counts as hidden, and hidden TV apps stop playing.
       '--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--window-size=1920,1080', ...args, 'about:blank'], { stdio: 'ignore' })
@@ -82,7 +88,7 @@ async function inWindows() {
   let child
   return {
     async open() {
-      const port = freePort()
+      const port = await freePort()
       child = spawn(exe, [], {
         stdio: 'ignore',
         env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio` },
@@ -142,11 +148,20 @@ async function onAndroid() {
     for (let y = Math.ceil(r.top); y < r.bottom; y += 6) for (let x = Math.ceil(r.left); x < r.right; x += 6) out.push(raw[head + (y * width + x) * 4], raw[head + (y * width + x) * 4 + 1], raw[head + (y * width + x) * 4 + 2])
     return out
   }
-  let port
+  let port, remote
+  /** A virtual remote with an OK key. Android repeats its keys itself, which `input keyevent` doesn't show. */
+  const plugIn = async () => {
+    const OK = 353
+    const tool = spawn(adb, ['shell', 'uinput', '-'], { stdio: ['pipe', 'ignore', 'inherit'] })
+    const send = (command) => tool.stdin.write(`${JSON.stringify({ id: 1, ...command })}\n`)
+    send({ command: 'register', name: 'Test remote', vid: 6353, pid: 43981, bus: 'usb', configuration: [{ type: 100, data: [1] }, { type: 101, data: [OK] }] })
+    await sleep(1500)
+    return { ok: (down) => send({ command: 'inject', events: [1, OK, down, 0, 0, 0] }), unplug: () => { tool.stdin.end(); tool.kill() } }
+  }
   return {
     reach: (p) => `http://10.0.2.2:${p}`,
     async open() {
-      port = freePort()
+      port = await freePort()
       shell('am', 'start', '-n', `${APP}/.MainActivity`)
       const pid = await until('the app process', () => shell('pidof', APP))
       await until('the page', () => { run('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`); return true })
@@ -166,7 +181,13 @@ async function onAndroid() {
       })()`)
       page.key = async (key) => { shell('input', 'keyevent', String(REMOTE[key])); await sleep(80) }
       page.keys = async (keys) => { shell('input', 'keyevent', ...keys.map((k) => String(REMOTE[k]))); await sleep(80) }
-      page.hold = async () => { shell('input', 'keyevent', '--duration', '900', '23'); await sleep(200) }
+      page.hold = async (ms = 1200) => {
+        remote ??= await plugIn()
+        remote.ok(1)
+        await sleep(ms)
+        remote.ok(0)
+        await sleep(300)
+      }
       page.shot = async (file) => writeFileSync(file, run('exec-out', 'screencap', '-p'))
       page.moving = async (selector, timeout) => {
         const [host] = [selector.replace(/^\.(theatre|dock|guide__stage)$/, '.$1 .theatre__video, .$1 .dock__video, .$1 .card__preview')]
@@ -186,6 +207,8 @@ async function onAndroid() {
     },
     async shut(page) {
       page.close()
+      remote?.unplug()
+      remote = null
       shell('am', 'force-stop', APP)
       run('forward', '--remove', `tcp:${port}`)
       await sleep(500)

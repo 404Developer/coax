@@ -51,6 +51,47 @@ export function dispatch(action: Action, repeat = false, at = 0) {
   return handlers.slice().some((h) => h.handle(action, repeat, at))
 }
 
+/** A key that is down with no repeat for this long was released unseen. */
+const LOST_MS = 1000
+
+/**
+ * Knows which keys are down. Android's WebView reports a held key as one new
+ * press after another, never as a repeat, so `event.repeat` can't be trusted.
+ */
+export class HeldKeys {
+  private seen = new Map<string, number>()
+
+  /** Whether this key was already down. */
+  down(key: string, at: number, flagged: boolean) {
+    const before = this.seen.get(key)
+    this.seen.set(key, at)
+    return flagged || (before !== undefined && at - before < LOST_MS)
+  }
+
+  up(key: string) { this.seen.delete(key) }
+  clear() { this.seen.clear() }
+}
+
+const repeats = new WeakSet<Event>()
+
+/** Watches keys before anything on the page handles them. */
+export function watchKeys(target: Window) {
+  const held = new HeldKeys()
+  const down = (e: KeyboardEvent) => { if (held.down(e.key, e.timeStamp, e.repeat)) repeats.add(e) }
+  const up = (e: KeyboardEvent) => held.up(e.key)
+  const clear = () => held.clear()
+  target.addEventListener('keydown', down, true)
+  target.addEventListener('keyup', up, true)
+  target.addEventListener('blur', clear)
+  return () => {
+    target.removeEventListener('keydown', down, true)
+    target.removeEventListener('keyup', up, true)
+    target.removeEventListener('blur', clear)
+  }
+}
+
+export const isRepeat = (event: KeyboardEvent) => event.repeat || repeats.has(event)
+
 const LONG_MS = 600
 
 /**

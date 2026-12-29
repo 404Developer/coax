@@ -7,6 +7,7 @@ import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
 import { onAction, pressOrHold } from '../nav/keys'
 import { call, clock, details, dropPreview, go, modality, platform, preview, revision, setDetails, state, theatre, wantPreview, watch } from '../store'
+import { steady } from '../steady'
 
 const HALF = 1800
 const DAY = 86400
@@ -33,7 +34,7 @@ export const Guide = () => {
   const [options, setOptions] = createSignal(false)
   const [size, setSize] = createSignal({ rows: 6, minutes: 120 })
   const [active, setActive] = createSignal(false)
-  const [categories] = createResource(revision, () => call<Category[]>('categories'))
+  const [categories] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
 
   const measure = () => {
     const unit = parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -46,7 +47,8 @@ export const Guide = () => {
   })
   onCleanup(() => { window.removeEventListener('resize', measure); dropPreview() })
 
-  const source = createMemo(() => JSON.stringify([filter(), guided(), revision()]))
+  const listing = createMemo(() => JSON.stringify([filter(), guided()]))
+  const source = createMemo(() => `${listing()}#${revision()}`)
   const block = () => Math.floor(start() / BLOCK)
   const pending = new Set<string>()
   const chunkKey = (chunk: number, at = block()) => `${source()}/${at}/${chunk}`
@@ -62,11 +64,15 @@ export const Guide = () => {
     if (!key.startsWith(source())) return
     batch(() => {
       setTotal(reply.total)
+      if (row() >= reply.total) showRow(Math.max(0, reply.total - 1))
+      setTop((n) => Math.max(0, Math.min(n, reply.total - 1)))
       setChunks((old) => ({ ...old, [key]: reply.rows }))
     })
   }
-  createEffect(on(source, () => batch(() => {
+  createEffect(on([source, listing], ([, now], before) => batch(() => {
     setChunks({})
+    // The same channels with newer data keep the viewer's place.
+    if (now === before?.[1]) return
     setTotal(null)
     setRow((n) => (n < ROWS ? n : 0))
     setTop((n) => (n < ROWS ? n : 0))

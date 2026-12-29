@@ -5,6 +5,7 @@ import { count } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { call, dropPreview, modality, revision, setViewArg, state, viewArg, wantPreview } from '../store'
+import { steady } from '../steady'
 
 const preview = (channel: Channel) => {
   // On a remote the preview plays inside the focused card.
@@ -13,7 +14,7 @@ const preview = (channel: Channel) => {
 
 export const Channels = () => {
   let list!: HTMLDivElement
-  const [categories] = createResource(revision, () => call<Category[]>('categories'))
+  const [categories] = createResource(revision, () => call<Category[]>('categories'), { storage: steady })
   const shown = createMemo(() => (categories.latest ?? []).filter((c) => !c.hidden))
   const [group, setGroup] = createSignal<string | null>(viewArg())
   const many = () => state.providers.filter((p) => p.enabled).length > 1
@@ -39,7 +40,7 @@ export const Channels = () => {
         </For>
       </div>
       <Grid
-        source={`${group() ?? ''}#${revision()}`} onFocus={preview}
+        source={group() ?? ''} onFocus={preview}
         load={(offset, limit) => call('channels', { group: group() ?? undefined, offset, limit })}
         empty={<p>No channels here. Hidden categories can be shown again in Settings.</p>}
       />
@@ -53,7 +54,7 @@ export const Saved = () => {
     <div class="page">
       <h1 class="page__title">Saved channels</h1>
       <Grid
-        source={`saved#${state.favourites.length}`} onFocus={preview}
+        source="saved" onFocus={preview}
         load={(offset, limit) => call('channels', { list: 'favourites', offset, limit })}
         empty={<><p>Nothing saved yet.</p><p class="quiet">Hold OK on a channel, or right-click it, and choose Save channel.</p></>}
       />

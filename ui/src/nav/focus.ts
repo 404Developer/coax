@@ -49,6 +49,27 @@ export function focusFirst(root: ParentNode = scope()) {
   return focus(first)
 }
 
+/** Where the viewer last was on the page behind menus and the player. */
+let place: { el: HTMLElement; list: HTMLElement | null; box: Box } | null = null
+
+export function remember(el: HTMLElement) {
+  if (el.matches('.shell [data-f]')) place = { el, list: el.closest('[data-scroll]'), box: el.getBoundingClientRect() }
+}
+
+/** Goes back there. If that item is gone, the nearest one in the same list takes its place. */
+export function resume(): boolean {
+  if (focused()) return true
+  if (place?.el.isConnected) return focus(place.el)
+  if (!place?.list?.isConnected) return focusFirst()
+  const { box } = place
+  const far = (el: HTMLElement) => {
+    const b = el.getBoundingClientRect()
+    return Math.abs(b.left - box.left) + Math.abs(b.top - box.top)
+  }
+  const [nearest] = reachable(place.list).sort((a, b) => far(a) - far(b))
+  return nearest ? focus(nearest) : focusFirst()
+}
+
 export function move(direction: Direction): boolean {
   const from = focused()
   const root = scope()

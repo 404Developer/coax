@@ -1,7 +1,7 @@
 import { createResource, For, onCleanup, onMount, Show } from 'solid-js'
 import type { Channel, Programme } from '../engine/types'
 import { day, progress, span, time } from '../format'
-import { focusFirst } from '../nav/focus'
+import { focusFirst, resume } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { call, clock, setDetails, setPrefs, state, toggleFavourite, watch, type Details } from '../store'
 import { Art, Logo } from './art'
@@ -18,7 +18,7 @@ export const Sheet = (props: { details: Details }) => {
   const group = () => `${channel().provider}|${channel().group}`
   const before = document.activeElement as HTMLElement | null
   onMount(() => focusFirst(root))
-  onCleanup(() => before?.isConnected && before.focus({ preventScroll: true }))
+  onCleanup(() => (before?.isConnected ? before.focus({ preventScroll: true }) : queueMicrotask(resume)))
   onCleanup(onAction((action) => {
     if (action !== 'back') return false
     setDetails(null)
