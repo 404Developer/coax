@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/wordmark.png" alt="Coax" width="280"></p>
 
-<p align="center">Live TV from your own sources, on Windows, Android TV and LG webOS TV.</p>
+<p align="center">Live TV from your own sources, on Windows, Mac, Android TV and LG webOS TV.</p>
 
 ![Home, with a live preview playing behind the programme details](docs/images/home.png)
 
@@ -33,6 +33,12 @@ Get the files from the [latest release](https://github.com/404Developer/coax/rel
 Run `Coax_*_x64-setup.exe`. It installs for your user only and needs no administrator rights. The
 installer isn't signed with a paid certificate, so Windows may say it protected your PC: choose
 **More info**, then **Run anyway**. Compare the file with `SHA256SUMS.txt` first if you like.
+
+### Mac with Apple silicon (macOS 12 or newer)
+
+Open `Coax_*_aarch64.dmg` and drag Coax to **Applications**. The app isn't notarised by Apple yet, so macOS
+stops it the first time: open **System Settings > Privacy & Security** and choose **Open Anyway**. When you
+first pair a TV, allow Coax to find devices on your local network.
 
 ### Android TV and Google TV (Android 7 or newer)
 
@@ -87,6 +93,22 @@ logs and error messages. [How that works](docs/architecture.md#private-links).
 The TV then loads the channels by itself. Both need to be on the same network, and to run versions of
 Coax that have pairing. Later changes aren't sent by themselves: pair again and the TV's copy is
 updated. Sources you added on the TV stay. [How links are protected on the way](docs/architecture.md#pairing).
+
+## Updates
+
+Coax looks for a new version once a day and puts a dot on **Settings** when there is one. Open
+**Settings > About Coax** and choose **Update now**. Nothing is installed before that, and the daily look
+can be turned off there.
+
+![A TV with a new version to install](docs/images/update.jpg)
+
+- **Windows and Mac:** Coax closes, updates and opens again. A Mac then asks to let Coax use its saved
+  key: choose **Always Allow**.
+- **Android TV:** the first time, the TV asks you to allow Coax to install apps.
+- **LG TVs:** on a rooted TV the Homebrew Channel does the update. On others Coax tells you there is a new
+  version, and you install it the way you did the first time.
+
+Versions up to 0.3.0 can't do this: install 0.3.1 over them by hand.
 
 ## Watch several channels at once
 

@@ -34,12 +34,12 @@ export async function fill(page, label, value) {
   })()`))
 }
 
-/** The state of a page's own <video>. */
+/** The state of a page's own <video>. Safari's engine counts no sound; that it took the track must do. */
 export const video = (page, selector) => page.eval(`(() => {
   const v = document.querySelector(${JSON.stringify(selector + ' video')})
   if (!v) return null
   const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality()
-  return { time: v.currentTime, width: v.videoWidth, height: v.videoHeight, muted: v.muted, frames: q ? q.totalVideoFrames : 0, sound: v.webkitAudioDecodedByteCount || 0 }
+  return { time: v.currentTime, width: v.videoWidth, height: v.videoHeight, muted: v.muted, frames: q ? q.totalVideoFrames : 0, sound: v.webkitAudioDecodedByteCount || (v.audioTracks || []).length }
 })()`)
 
 /** Every picture of a wall of channels, in order. */

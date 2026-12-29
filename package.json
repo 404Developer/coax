@@ -1,7 +1,7 @@
 {
   "name": "coax",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "A provider-agnostic live TV app for Windows, Android TV and LG webOS",
   "scripts": {
@@ -15,6 +15,7 @@
     "mock": "node tools/mock-provider/server.mjs",
     "desktop:dev": "node tools/fetch-ffmpeg.mjs && tauri dev",
     "desktop:build": "node tools/build-windows.mjs",
+    "mac:build": "node tools/build-mac.mjs",
     "android:build": "npm run ui:android && node tools/android.mjs assembleRelease",
     "webos:build": "node tools/build-webos.mjs",
     "licenses": "node tools/licenses.mjs",

@@ -74,6 +74,8 @@ pub struct Prefs {
     /// Play the full intro on every start, not only the first.
     pub intro: bool,
     pub volume: f32,
+    /// Look for newer versions of Coax.
+    pub updates: bool,
 }
 
 impl Default for Prefs {
@@ -87,6 +89,7 @@ impl Default for Prefs {
             pinned_groups: Vec::new(),
             intro: false,
             volume: 1.0,
+            updates: true,
         }
     }
 }

@@ -7,7 +7,7 @@ import android.os.Build
 import android.webkit.JavascriptInterface
 
 /** What the page can call. Calls arrive on a WebView thread. */
-class Bridge(private val activity: MainActivity, private val players: Players, private val pairing: Pairing) {
+class Bridge(private val activity: MainActivity, private val players: Players, private val pairing: Pairing, private val updater: Updater) {
     private fun ui(work: () -> Unit) = activity.runOnUiThread(work)
 
     /**
@@ -67,6 +67,9 @@ class Bridge(private val activity: MainActivity, private val players: Players, p
 
     @JavascriptInterface
     fun pairClose(caller: Int) = pairing.close(caller)
+
+    @JavascriptInterface
+    fun update(url: String) = ui { updater.install(url) }
 
     @JavascriptInterface
     fun exit() = ui { activity.finish() }

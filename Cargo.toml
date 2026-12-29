@@ -4,7 +4,7 @@ members = ["crates/coax-core", "crates/coax-wasm", "apps/desktop"]
 default-members = ["crates/coax-core"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 publish = false
 
@@ -18,6 +18,11 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# macOS 27 refuses to load libraries that Rust has stripped, and these only
+# run during the build.
+[profile.release.build-override]
+strip = false
 
 # The WebAssembly build ships inside TV packages; small and abort-on-panic.
 [profile.wasm]

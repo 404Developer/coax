@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(feature = "drive", target_os = "macos"))]
+mod drive;
 mod ffmpeg;
 mod host;
 mod pair;
 mod proxy;
 mod refresh;
+mod update;
 mod vault;
 
 use coax_core::failure::Kind;
@@ -15,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager, State};
+use update::Updates;
 
 type Shared<'a> = State<'a, Arc<Host>>;
 
@@ -93,10 +97,30 @@ fn pair_stop(pairing: State<'_, Arc<Pairing>>) {
     pairing.stop();
 }
 
+#[tauri::command]
+async fn update_check(app: AppHandle, updates: State<'_, Updates>) -> Result<Option<String>, String> {
+    updates.check(&app).await
+}
+
+#[tauri::command]
+async fn update_install(app: AppHandle, host: Shared<'_>, updates: State<'_, Updates>) -> Result<(), String> {
+    updates.install(&app, host.inner()).await
+}
+
 fn main() {
     // Tests point this at a throwaway folder, beside a running Coax.
     let data = std::env::var_os("COAX_DATA_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(all(feature = "drive", target_os = "macos"))]
+    {
+        // Leaves nothing of a finished test in the keychain.
+        if let (Some(_), Some(dir)) = (std::env::var_os("COAX_DRIVE_FORGET"), &data) {
+            return vault::forget(dir);
+        }
+        builder = drive::prepare(builder, &mut context);
+    }
     if data.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -106,9 +130,11 @@ fn main() {
         }));
     }
     builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(Updates::default())
         .setup(move |app| {
             let dir = data.map_or_else(|| app.path().app_local_data_dir(), Ok)?;
-            let ffmpeg = app.path().resolve("ffmpeg/ffmpeg.exe", BaseDirectory::Resource)?;
+            let ffmpeg = app.path().resolve(format!("ffmpeg/ffmpeg{}", std::env::consts::EXE_SUFFIX), BaseDirectory::Resource)?;
             let (mut listeners, mut ports) = (Vec::new(), Vec::new());
             for _ in 0..3 {
                 let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
@@ -122,11 +148,13 @@ fn main() {
                 let router = proxy::router(host.clone());
                 tauri::async_runtime::spawn(async move { axum::serve(listener, router).await });
             }
+            #[cfg(all(feature = "drive", target_os = "macos"))]
+            drive::open(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop
+            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop, update_check, update_install
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Coax could not start");
 }

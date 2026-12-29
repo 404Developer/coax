@@ -4,7 +4,7 @@
 crates/coax-core    parsing, matching, search, guide, sources, redaction. No I/O.
 crates/coax-wasm    the same core for the TV apps
 ui                  interface, remote navigation, connection ledger, players
-apps/desktop        Windows: Tauri host, encrypted storage, local stream proxy, FFmpeg
+apps/desktop        Windows and Mac: Tauri host, encrypted storage, local stream proxy, FFmpeg
 apps/android        Android TV: WebView shell with ExoPlayer
 apps/webos          LG webOS: packaged page and a small relay service
 tools/mock-provider demo provider with real connection limits
@@ -14,7 +14,7 @@ tools/mock-provider demo provider with real connection limits
 
 | | Player | If that fails |
 | --- | --- | --- |
-| Windows | The web engine's Media Source player, fed through a proxy on 127.0.0.1 | FFmpeg converts only what the PC can't decode |
+| Windows, Mac | The web engine's Media Source player, fed through a proxy on 127.0.0.1 | FFmpeg converts only what the computer can't decode |
 | Android TV | ExoPlayer in native views behind or above the page | A clear message |
 | webOS | The TV's own video pipeline, fed by the relay | The Media Source player |
 
@@ -58,6 +58,10 @@ The window has no system frame. `ui/src/platform/titlebar.tsx` draws the bar, an
 it. Windows still handles resizing, dragging, double-click to maximise and snapping to the edges. The
 snap menu that appears over the system's own maximise button isn't available; Win+Z opens it.
 
+On a Mac the system keeps its own three buttons and `titlebar.tsx` leaves room for them. Where they sit is
+set in `tauri.macos.conf.json`, which is merged over `tauri.conf.json`. Safari's engine doesn't focus a
+button that is clicked, so `ui/src/platform/mac.ts` does, or the arrow keys would lose their place.
+
 ## The Windows installer
 
 `apps/desktop/installer/installer.nsi` is Tauri's own template with the pages swapped for the ones in
@@ -65,12 +69,33 @@ snap menu that appears over the system's own maximise button isn't available; Wi
 the `/S` and `/P` switches work as before. The note at the top of the template says which Tauri version to
 compare it with when updating Tauri. `node tools/installer-art.mjs` redraws its pictures.
 
+## Updates
+
+A minute after it starts, and once a day after that, Coax reads `latest.json` from the newest release on
+GitHub. A newer version puts a dot on Settings. Nothing is downloaded until the viewer chooses **Update
+now** in **Settings > About Coax**, and the daily look can be turned off there. `ui/src/updates.ts` holds
+what the apps share.
+
+- **Windows and Mac:** `apps/desktop/src/update.rs`, on Tauri's updater. The file must be signed with the
+  project's own key, for the version the list promises, so a changed file or an old version under a new
+  name is refused. Windows runs our installer without questions. On a Mac the app is swapped in place.
+- **Android TV:** `Updater.kt` accepts only files from this project's releases and hands them to Android,
+  which accepts only the signature the installed app has. The first time, the TV asks the viewer to allow
+  Coax to install apps.
+- **Rooted LG TVs:** the [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel) downloads
+  the `.ipk`, checks its SHA-256 and installs it. `ui/src/platform/webos.ts` asks it to.
+- **Other LG TVs:** an app can't replace itself there, so Coax only says that a new version is out.
+
+GitHub sees the request, as with any download. Nothing about the viewer or their sources is in it.
+
 ## Private links
 
 - The core masks everything after the host name before text reaches the interface or a log. Settings
   show dots in place of the hidden part, and saving them unchanged keeps the original.
 - **Windows:** links, channels and guide are encrypted with AES-256-GCM. The key is protected by
   Windows for your user account. The page never sees stream links, only local addresses with a random token.
+- **Mac:** the same files, with the key in the login keychain. If the keychain doesn't open, Coax doesn't
+  start: making a new key would lose the saved sources.
 - **Android TV and webOS:** links are encrypted with a key the page can't export. That key lives in
   the app's own storage, so protection rests on the TV keeping apps apart. Someone with root access
   to the TV could recover them. Android backups are off.

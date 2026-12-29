@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import { time } from '../format'
 import { dispatch } from '../nav/keys'
-import { clock, go, multi, openGuide, openPicker, platform, player, playing, previous, setModality, view, type ViewName } from '../store'
+import { clock, go, multi, openGuide, openPicker, platform, player, playing, previous, setModality, update, view, type ViewName } from '../store'
 import { Icon, Mark, Wordmark } from './brand'
 
 const TABS: [ViewName, string][] = [['home', 'Home'], ['guide', 'TV Guide'], ['channels', 'Channels'], ['saved', 'Saved'], ['search', 'Search']]
@@ -36,8 +36,9 @@ export const Header = () => (
           <Icon name="multi" />
         </button>
       </Show>
-      <button type="button" class="pill pill--icon" classList={{ 'is-active': view() === 'settings' }} data-f data-tab="settings" aria-label="Settings" title="Settings" onClick={() => go('settings')}>
+      <button type="button" class="pill pill--icon" classList={{ 'is-active': view() === 'settings' }} data-f data-tab="settings" aria-label={update() ? 'Settings, update available' : 'Settings'} title="Settings" onClick={() => go('settings')}>
         <Icon name="settings" />
+        <Show when={update()}><span class="pill__new" /></Show>
       </button>
     </nav>
     <div class="header__clock"><Mark />{time(clock())}</div>

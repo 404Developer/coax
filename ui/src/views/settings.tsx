@@ -5,7 +5,8 @@ import type { Category, SourceState } from '../engine/types'
 import { ago, count } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, clock, modality, platform, recall, refresh, reload, revision, say, setPrefs, state, work } from '../store'
+import { mac } from '../platform/mac'
+import { call, checkUpdates, clock, installUpdate, modality, platform, recall, refresh, reload, revision, say, setPrefs, state, update, work } from '../store'
 import { steady } from '../steady'
 import { PairPanel } from './pair'
 import { SourceForm } from './source-form'
@@ -155,10 +156,51 @@ function platformKeys(): [string, string][] {
   return [['Arrows, OK', 'Move and select'], ['Hold OK', 'Details'], ['Back', 'Back, then stop the mini player'], ['Channel up and down', 'Previous or next channel'], ['Red, green', 'Guide categories and search'], ['Yellow, blue', 'Previous or next day in the guide'], ['0 to 9', 'Go to a channel number']]
 }
 
+const UpdatePanel = () => {
+  const [looking, setLooking] = createSignal(false)
+  const look = async () => {
+    if (looking()) return
+    setLooking(true)
+    try {
+      if (!(await checkUpdates(true))) say('You have the newest Coax')
+    } catch (error) {
+      say(typeof error === 'string' ? error : "Coax couldn't look for updates. Check the internet connection.")
+    } finally {
+      setLooking(false)
+    }
+  }
+  const installs = () => !!update() && !!platform.updates!.install
+  const label = () => {
+    const part = update()?.part
+    if (part !== undefined) return `Downloading ${Math.round(part * 100)}%`
+    return installs() ? 'Update now' : looking() ? 'Looking' : 'Look for updates'
+  }
+  return (
+    <>
+      <h3>Updates</h3>
+      <Show when={update()}>
+        {(found) => (
+          <>
+            <p>Coax {found().version} is out.{installs() ? '' : ' This TV can’t install it from here: get the file from github.com/404Developer/coax on a computer, and install it over this version.'}</p>
+            <Show when={found().problem}><p class="form__error">{found().problem}</p></Show>
+            <Show when={installs()}>
+              <p class="quiet">{{ desktop: 'Coax closes and opens again.', android: 'The TV may ask you to allow it, and closes Coax.', webos: 'The TV closes Coax when it’s done. Open it again to carry on.', web: '' }[__PLATFORM__]} Your sources stay.</p>
+            </Show>
+          </>
+        )}
+      </Show>
+      {/* One button throughout, never disabled: a remote's highlight would have nowhere to stay. */}
+      <div class="buttons"><Button label={label()} kind={installs() ? 'primary' : undefined} onPress={() => void (installs() ? installUpdate() : look())} /></div>
+      <Toggle label="Look for updates once a day" help="Asks GitHub, where Coax is published. Nothing is installed until you say so." value={state.prefs.updates} onChange={(updates) => void setPrefs({ updates })} />
+    </>
+  )
+}
+
 const About = () => (
   <div class="form about">
     <Show when={!platform.tv} fallback={<Mark class="about__mark" />}><video class="about__film" src="./brand/wordmark-reveal.mp4" autoplay muted playsinline /></Show>
-    <p>Version {__VERSION__} for {{ desktop: 'Windows', android: 'Android TV', webos: 'LG webOS TV', web: 'the web' }[__PLATFORM__]}. Coax plays the sources you add. It comes with no channels of its own.</p>
+    <p>Version {__VERSION__} for {{ desktop: mac ? 'macOS' : 'Windows', android: 'Android TV', webos: 'LG webOS TV', web: 'the web' }[__PLATFORM__]}. Coax plays the sources you add. It comes with no channels of its own.</p>
+    <Show when={platform.updates}><UpdatePanel /></Show>
     <h3>Controls</h3>
     <dl><For each={KEYS}>{([key, what]) => <><dt>{key}</dt><dd>{what}</dd></>}</For></dl>
     <p class="quiet">Your links are encrypted on this device and masked in messages and logs.{__PLATFORM__ === 'desktop' ? ' Some formats are converted with FFmpeg, used under the LGPL.' : ''}</p>

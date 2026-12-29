@@ -1,10 +1,14 @@
 # What was tested
 
-Version 0.3.0, 29 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
+Version 0.3.1, 29 December 2026, on one Windows 11 PC, and the Mac app on one
+M3 Pro with macOS 27.2. The builds tested were still numbered 0.4.0; only the
+number has changed since. **No physical TV has been tested properly yet.** The LG
+app has played with sound on one.
 
 | | Tested on | Not tested |
 | --- | --- | --- |
 | Windows | The app, and the new installer: install, update, reinstall, an older version over a newer one, removal with and without the saved data, and its silent modes, Windows 11 | Windows 10, other graphics cards, the installer on screens scaled above 100% |
+| Mac | The app, driven end to end with an invisible, muted window, macOS 27 on Apple silicon | Sound by ear, full screen, older versions of macOS, Intel Macs, pairing with a device elsewhere on the network, installing from the disk image |
 | Android TV | Android 14 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.2.0 and started. (0.2.0 was tested on Android 16.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
 
@@ -16,7 +20,7 @@ search and guide. Edge stands in for playback, with the relay service running in
 - **Core, 53 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data,
   pairing with right, wrong and tampered codes.
-- **Playback, remote, Back and pairing, 52 tests:** connection limits, previews and their sound, reconnecting, fallback
+- **Playback, remote, Back, pairing and version numbers, 54 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
@@ -51,6 +55,11 @@ extra ones as real services do.
 | 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
 
+The Mac app passes the same 20 scenarios, with 8 channels at once and 100,015 channels loaded in 0.3 s. Three
+differ there: the title bar is only checked for its layout and the place of the system's buttons, the
+mouse's Back button is a page event, and sound means that an unmuted track was accepted, since Safari's
+engine doesn't count decoded sound. Dolby Digital and HEVC play without converting.
+
 ## Pairing between two machines
 
 The Windows app also paired with the webOS service running on a Mac on the same network: the code
@@ -59,6 +68,19 @@ appeared 1.5 seconds after the click, and Windows needed no firewall rule.
 Not tested: a physical TV of either kind. An emulator can't be reached from the network, so the Android
 test carries the computer's calls in to it. On LG TVs the open question is whether webOS lets an app's
 service hear them.
+
+## Updating from inside the app
+
+| | Tested | Not tested |
+| --- | --- | --- |
+| Windows | An older test version updated itself from a pretend release and opened again. It refused a changed file, and an older version offered as a new one | The first real update, from 0.3.1 to the next version |
+| Mac | The same, without a visible window. The new version waits until macOS is allowed to give it the saved key | What macOS asks, as seen by a person |
+| Android TV | On the emulator, an older test version signed with the release key downloaded the real 0.3.0 from GitHub. Refused once, then allowed: it installed, and the sources were still there | A real TV, other versions of Android |
+| LG, rooted | The screens and the request to the Homebrew Channel, with a stand-in for it | A real rooted TV |
+| LG, not rooted | The notice | |
+
+The apps can't find a version in `latest.json` on GitHub until a release has that file. Until then the
+address and the reading of it are tested only with stand-ins.
 
 ## A real service
 
@@ -92,7 +114,7 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 - **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
 - **Pairing:** copies sources once. Later changes need pairing again. Favourites and hidden categories
   aren't copied. Networks that keep devices apart, such as guest Wi-Fi, stop it.
-- **Windows:** converting uses the processor. Interlaced H.264 isn't deinterlaced unless it is converted.
+- **Windows and Mac:** converting uses the processor, with Apple's own encoder on a Mac. Interlaced H.264 isn't deinterlaced unless it is converted.
 - **Multiview:** eight channels were tested with 720p demo streams on one PC, not with a real service.
   Full HD channels need more bandwidth and a stronger graphics card.
 - **Android TV:** raw MPEG-TS can be paused but not rewound. HLS can. The system may keep the Guide button.

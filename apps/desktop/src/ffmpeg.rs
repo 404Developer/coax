@@ -1,4 +1,4 @@
-//! Converts what WebView2 can't decode. FFmpeg only ever sees data on stdin or
+//! Converts what the system's web engine can't decode. FFmpeg only ever sees data on stdin or
 //! a localhost address, so private links never appear on a command line.
 
 use std::path::PathBuf;
@@ -22,8 +22,8 @@ pub struct Recipe {
 impl Recipe {
     pub fn describe(self) -> &'static str {
         match self {
-            Recipe { video: true, .. } => "Converted for this PC",
-            _ => "Sound converted for this PC",
+            Recipe { video: true, .. } => if cfg!(target_os = "macos") { "Converted for this Mac" } else { "Converted for this PC" },
+            _ => if cfg!(target_os = "macos") { "Sound converted for this Mac" } else { "Sound converted for this PC" },
         }
     }
 }
@@ -55,6 +55,9 @@ impl Ffmpeg {
     /// The system's H.264 encoder uses the GPU when it can. Some editions of
     /// Windows lack it, so check once and fall back to OpenH264.
     async fn encoder(&self) -> &'static str {
+        if cfg!(target_os = "macos") {
+            return "h264_videotoolbox";
+        }
         self.encoder
             .get_or_init(|| async {
                 let mut test = self.command();
@@ -84,6 +87,9 @@ impl Ffmpeg {
         if recipe.video {
             let encoder = self.encoder().await;
             command.args(["-vf", "bwdif=mode=send_frame:deint=interlaced,scale=w='min(1920,iw)':h=-2,format=nv12", "-c:v", encoder]);
+            if cfg!(target_os = "macos") {
+                command.args(["-realtime", "1", "-allow_sw", "1"]);
+            }
             command.args(["-b:v", "6M", "-maxrate", "8M", "-bufsize", "8M", "-g", "50"]);
         } else {
             command.args(["-c:v", "copy"]);

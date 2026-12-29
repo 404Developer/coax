@@ -18,7 +18,7 @@ export let player: PlaybackManager
 
 const [state, setState] = createStore<AppState>({
   providers: [], adapters: [], favourites: [], recents: [],
-  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1 },
+  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true },
 })
 const [main, setMain] = createStore<MainState>({} as MainState)
 const [preview, setPreview] = createStore<PreviewState>({ channel: null, playing: false, refusal: null })
@@ -42,6 +42,8 @@ export const [playing, setPlaying] = createSignal<Channel | null>(null)
 export const [details, setDetails] = createSignal<Details | null>(null)
 export const [muted, setMuted] = createSignal(false)
 export const [toast, setToast] = createSignal<string | null>(null)
+/** A newer Coax, and how far its download has come. */
+export const [update, setUpdate] = createSignal<{ version: string; part?: number; problem?: string } | null>(null)
 export const [work, setWork] = createStore<Record<string, Progress | null>>({})
 /** `keys` for remotes and keyboards, `pointer` for a mouse or Magic Remote. */
 export const [modality, setModality] = createSignal<'keys' | 'pointer'>('keys')
@@ -81,6 +83,10 @@ export async function start(loaded: Platform) {
   if (loaded.callers) answerCallers(loaded.callers)
   setInterval(() => setClock(now()), 5000)
   setInterval(() => void refreshStale(), 60_000)
+  // Channels and the guide come first.
+  const look = () => { if (state.prefs.updates) void checkUpdates().catch(() => {}) }
+  setTimeout(look, 60_000)
+  setInterval(look, 24 * 60 * 60_000)
 }
 
 export async function reload() {
@@ -97,6 +103,28 @@ export async function reload() {
 export function say(message: string) {
   setToast(message)
   setTimeout(() => setToast((current) => (current === message ? null : current)), 6000)
+}
+
+// ---- updates ---------------------------------------------------------------
+
+/** Resolves to whether there is a newer version. Says so, except to a viewer who asked or is watching: they have the dot. */
+export async function checkUpdates(quiet = false) {
+  const version = await platform.updates?.check() ?? null
+  if (update()?.part !== undefined) return true
+  if (version && !quiet && !theatre() && version !== update()?.version) say(`Coax ${version} is out. See Settings, About Coax.`)
+  setUpdate(version ? { version } : null)
+  return !!version
+}
+
+export async function installUpdate() {
+  const { version, part } = update()!
+  if (part !== undefined) return
+  setUpdate({ version, part: 0 })
+  try {
+    await platform.updates!.install!((part) => setUpdate({ version, part }))
+  } catch (error) {
+    setUpdate({ version, problem: typeof error === 'string' ? error : (error as Error).message })
+  }
 }
 
 // ---- sources ---------------------------------------------------------------

@@ -289,9 +289,20 @@ export const scenarios = {
   },
 
   async 'the window has its own title bar'({ page, mock, shot, note, kind }) {
-    if (kind !== 'windows') return note('only a desktop window has one')
+    if (kind !== 'windows' && kind !== 'mac') return note('only a desktop window has one')
     await firstRun(page)
     await addHarbour(page, mock)
+    if (kind === 'mac') {
+      // The system draws its three buttons over the left end; full screen would take over the whole display.
+      assert.deepEqual(await page.eval(`(() => { const bar = document.querySelector('#bar').getBoundingClientRect(), mark = document.querySelector('#bar img').getBoundingClientRect(); return [bar.height, document.querySelector('#app').getBoundingClientRect().top, document.querySelectorAll('#bar button').length, mark.left >= 72] })()`), [36, 36, 0, true])
+      assert.ok(await page.eval(`document.elementFromPoint(innerWidth / 2, 18).hasAttribute('data-tauri-drag-region')`), 'the bar moves the window')
+      const buttons = await page.buttons()
+      note(`the system's buttons: ${JSON.stringify(buttons)}`)
+      const mark = await page.eval(`document.querySelector('#bar img').getBoundingClientRect().left`)
+      assert.equal(buttons.length, 3)
+      for (const [left, right, middle] of buttons) assert.ok(left >= 8 && right <= mark - 6 && Math.abs(middle - 18) <= 1.5, 'in line with the bar and clear of the name')
+      return shot('window')
+    }
     // The window's real size, not the fixed one other tests use.
     await page.send('Emulation.clearDeviceMetricsOverride')
     await sleep(500)
@@ -350,19 +361,19 @@ export const scenarios = {
       }
       note(`${name}: ${outcome[name]}`)
     }
-    // Only Windows converts; elsewhere an unsupported format must say so.
+    // Only the desktop apps convert; elsewhere an unsupported format must say so.
     for (const result of Object.values(outcome)) assert.match(result, /^plays|^refused: .*(format|picture)/)
-    if (kind === 'windows') for (const [name, result] of Object.entries(outcome)) assert.match(result, /^plays.*with sound/, name)
+    if (kind === 'windows' || kind === 'mac') for (const [name, result] of Object.entries(outcome)) assert.match(result, /^plays.*with sound/, name)
     else assert.match(outcome.HLS, /^plays/)
     assert.equal((await mock.stats()).rejected, 0)
   },
 
   async 'conversion on a PC without HEVC or Dolby'({ page, mock, note, kind }) {
-    if (kind !== 'windows') return note('only the Windows app converts')
+    if (kind !== 'windows' && kind !== 'mac') return note('only the desktop apps convert')
     await firstRun(page)
     await addHarbour(page, mock)
     await page.eval(`(() => { const real = MediaSource.isTypeSupported; MediaSource.isTypeSupported = (t) => !/hvc1|hev1|ac-3|ec-3/.test(t) && real.call(MediaSource, t) })()`)
-    for (const [name, label] of [['Dolby Digital audio', /Sound converted/], ['HEVC video', /Converted for this PC/]]) {
+    for (const [name, label] of [['Dolby Digital audio', /Sound converted/], ['HEVC video', /Converted for this (PC|Mac)/]]) {
       await openChannel(page, `Check: ${name}`)
       const v = await moving(page, '.theatre', 25000)
       assert.match(await text(page, '.osd__tags'), label)
@@ -731,10 +742,10 @@ export const scenarios = {
   },
 
   async 'pairing a TV with the computer'({ page, mock, shot, note, kind, app }) {
-    if (kind !== 'windows' && kind !== 'android' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
-    if (!existsSync(process.env.COAX_EXE ?? 'target/release/coax.exe')) return note('needs the Windows app: npm run desktop:build')
+    const onPc = kind === 'windows' || kind === 'mac'
+    if (!onPc && kind !== 'android' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
+    if (kind !== 'mac' && !existsSync(process.env.COAX_EXE ?? 'target/release/coax.exe')) return note('needs the Windows app: npm run desktop:build')
     // The other half is just as real, and they find each other over the network.
-    const onPc = kind === 'windows'
     const { url, pairPort } = app.join ? await app.join(mock) : { url: mock.url, pairPort: app.pairPort }
     mock.url = url
     const other = await TARGETS[onPc ? 'webos' : 'windows'](mock, { pairPort })
@@ -794,6 +805,50 @@ export const scenarios = {
       await other.shut(otherPage).catch(() => {})
       other.clean()
     }
+  },
+
+  async 'a newer version on LG TVs, with and without root'({ page, mock, shot, note, kind, restart }) {
+    if (!kind.startsWith('webos')) return note('only LG TVs update this way')
+    const release = { version: '9.9.9', webos: { url: 'https://github.com/404Developer/coax/releases/download/v9.9.9/app.ipk', sha256: 'ab'.repeat(32) } }
+    // GitHub's answer, given at the TV's own relay.
+    const publish = (page) => page.eval(`(() => {
+      const real = window.fetch
+      window.fetch = (at, how) => /latest\\.json/.test(how && how.body) ? Promise.resolve(new Response('newest')) : /newest$/.test(at) ? Promise.resolve(new Response(${JSON.stringify(JSON.stringify(release))})) : real(at, how)
+    })()`)
+    const look = async (page) => {
+      await press(page, 'Settings', '.header')
+      await press(page, 'About Coax', '.side')
+      await press(page, 'Look for updates', '.settings')
+      await until('the news', async () => /Coax 9\.9\.9 is out/.test(await text(page, '.settings')), 10000)
+      assert.equal(await has(page, '.pill__new'), true, 'a dot on Settings')
+    }
+    const button = (page) => page.eval(`([].slice.call(document.querySelectorAll('.settings .btn--primary'))[0] || { innerText: '' }).innerText.trim()`)
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await publish(page)
+    await look(page)
+    assert.match(await text(page, '.settings'), /can’t install it from here/)
+    assert.equal(await button(page), '', 'no button that could not work')
+    await shot('without-root')
+
+    page = await restart()
+    await until('Home', () => has(page, '.home .card'), 20000)
+    await publish(page)
+    await page.eval(`void (window.homebrew = (method, params, reply) => { if (method === 'checkRoot') return reply({ returnValue: true }); window.asked = params; window.answer = reply })`)
+    await look(page)
+    // By remote, so that losing the highlight would show.
+    await page.eval(`[].slice.call(document.querySelectorAll('.settings .btn--primary'))[0].focus()`)
+    await page.key('Enter')
+    await until('the request', () => page.eval('!!window.asked'))
+    assert.deepEqual(await page.eval('window.asked'), { ipkUrl: release.webos.url, ipkHash: release.webos.sha256, subscribe: true })
+    await page.eval(`void window.answer({ statusText: 'Downloading…', progress: 41.6 })`)
+    await until('the progress', async () => (await button(page)) === 'Downloading 42%')
+    assert.match(await page.eval('document.activeElement.innerText'), /Downloading/, 'the highlight stays on the button')
+    await shot('downloading')
+    await page.eval(`void window.answer({ returnValue: false, errorText: 'Invalid file checksum' })`)
+    await until('the reason', async () => /couldn't install the update. Coax is unchanged/.test(await text(page, '.settings')))
+    assert.equal(await button(page), 'Update now', 'and another try')
+    assert.equal(await page.eval('document.activeElement.innerText.trim()'), 'Update now', 'with the highlight still on it')
   },
 
   async 'a very large playlist'({ page, mock, note }) {

@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var players: Players
     private lateinit var pairing: Pairing
+    private lateinit var updater: Updater
     private lateinit var hearing: WifiManager.MulticastLock
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -44,6 +45,9 @@ class MainActivity : Activity() {
         val name = Settings.Global.getString(contentResolver, "device_name") ?: Build.MODEL
         pairing = Pairing(name) { caller, type, line ->
             runOnUiThread { web.evaluateJavascript("window.coaxPairEvent && coaxPairEvent($caller, '$type', ${org.json.JSONObject.quote(line)})", null) }
+        }
+        updater = Updater(this) { type, value ->
+            runOnUiThread { web.evaluateJavascript("window.coaxUpdateEvent && coaxUpdateEvent('$type', '$value')", null) }
         }
         hearing = applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("coax-pairing").apply { setReferenceCounted(false) }
         web.setBackgroundColor(Color.TRANSPARENT)
@@ -66,7 +70,7 @@ class MainActivity : Activity() {
             minimumLogicalFontSize = 1
         }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
-        web.addJavascriptInterface(Bridge(this, players, pairing), "CoaxNative")
+        web.addJavascriptInterface(Bridge(this, players, pairing, updater), "CoaxNative")
 
         val assets = WebViewAssetLoader.AssetsPathHandler(this)
         web.webViewClient = object : WebViewClient() {
@@ -132,6 +136,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         players.closeAll()
         listen(false)
+        updater.close()
         web.destroy()
         super.onDestroy()
     }

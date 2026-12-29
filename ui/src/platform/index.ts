@@ -3,6 +3,7 @@ import type { Backend } from '../playback/manager'
 import type { Classify } from '../playback/mse'
 import type { Net } from '../engine/wasm'
 import type { CallerLine, TvFinder } from '../pair'
+import type { Updates } from '../updates'
 
 export interface Platform {
   name: typeof __PLATFORM__
@@ -15,6 +16,7 @@ export interface Platform {
   finder?: TvFinder
   /** On a TV: computers that want to do that. */
   callers?: CallerLine
+  updates?: Updates
   fullscreen?: { toggle(): Promise<void>; leave(): Promise<boolean> }
 }
 
@@ -27,8 +29,8 @@ function strip(headers: Record<string, string>) {
 }
 
 async function desktop(): Promise<Platform> {
-  const [{ TauriEngine }, { MseBackend }, { tvFinder }, { getCurrentWindow }] = await Promise.all([
-    import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'),
+  const [{ TauriEngine }, { MseBackend }, { tvFinder }, { getCurrentWindow }, { updater }] = await Promise.all([
+    import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'), import('./updater'),
   ])
   const win = getCurrentWindow()
   return {
@@ -38,6 +40,7 @@ async function desktop(): Promise<Platform> {
     backend: (classify) => new MseBackend(9, true, classify),
     exit: () => void win.close(),
     finder: tvFinder(),
+    updates: updater,
     fullscreen: {
       toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
       leave: async () => {
@@ -50,7 +53,7 @@ async function desktop(): Promise<Platform> {
 }
 
 async function android(): Promise<Platform> {
-  const [{ AndroidBackend }, { androidCallers }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('./android'), import('../engine/wasm')])
+  const [{ AndroidBackend }, { androidCallers, androidUpdates }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('./android'), import('../engine/wasm')])
   const native = window.CoaxNative!
   // The shell answers this same-origin path, following redirects and sending
   // the headers a page may not set.
@@ -64,18 +67,21 @@ async function android(): Promise<Platform> {
     backend: (classify) => new AndroidBackend(native, classify),
     exit: () => native.exit(),
     callers: androidCallers(native),
+    updates: androidUpdates(native, net),
   }
 }
 
 async function webos(): Promise<Platform> {
-  const [{ WebosBackend }, { webosNet, webosCallers, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
+  const [{ WebosBackend }, { webosNet, webosCallers, webosUpdates, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
+  const net = webosNet(direct)
   return {
     name: 'webos',
     tv: true,
-    engine: new WasmEngine(webosNet(direct), ['native', 'mse']),
+    engine: new WasmEngine(net, ['native', 'mse']),
     backend: (classify) => new WebosBackend(classify),
     exit: exitApp,
     callers: webosCallers(),
+    updates: webosUpdates(net),
   }
 }
 

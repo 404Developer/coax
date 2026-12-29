@@ -19,6 +19,7 @@ export interface NativeBridge {
   pairing(on: boolean): void
   pairSend(caller: number, line: string): void
   pairClose(caller: number): void
+  update(url: string): void
   exit(): void
 }
 

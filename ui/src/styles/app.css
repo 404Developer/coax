@@ -111,6 +111,8 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .titlebar { display: flex; height: 100%; transition: opacity .3s; }
 .titlebar__grip { flex: 1; min-width: 0; display: flex; align-items: center; padding: 0 12px; font-weight: 600; }
 .titlebar__grip > * { pointer-events: none; }
+/* The system's own three buttons sit here. */
+.titlebar--mac .titlebar__grip { padding-left: 84px; }
 .titlebar__grip img { width: 18px; height: 18px; margin-right: 9px; }
 .titlebar__now { margin-left: 10px; padding-left: 10px; border-left: 1px solid #453f38; color: var(--quiet); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .titlebar button { width: 46px; flex: none; display: flex; align-items: center; justify-content: center; color: var(--quiet); transition: background-color .12s; }
@@ -132,7 +134,9 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .pill__dot { width: 0; height: 1.3rem; border-radius: 50%; background: var(--copper); transition: width .2s var(--ease), margin .2s var(--ease); }
 .pill.is-active { background: #453f38; color: var(--cream); }
 .pill.is-active .pill__dot { width: 1.3rem; margin-right: 1.3rem; }
-.pill--icon { padding: 0 1.4rem; }
+.pill--icon { padding: 0 1.4rem; position: relative; }
+/* Something new waits behind it. */
+.pill__new { position: absolute; top: .8rem; right: .8rem; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--copper); }
 .pill--icon.is-active { color: var(--copper); }
 .pill[disabled] { opacity: .35; }
 [data-modality='pointer'] .pill:not([disabled]):hover { color: var(--cream); }

@@ -1,5 +1,6 @@
 import type { Net } from '../engine/wasm'
 import type { CallerEvent, CallerLine } from '../pair'
+import { latest, type Release, type Updates } from '../updates'
 
 interface LunaRequest { onservicecallback: (message: string) => void; call(uri: string, params: string): void; cancel(): void }
 declare global {
@@ -91,6 +92,49 @@ export function webosCallers(): CallerLine {
     send: (id, line) => post({ id, line }),
     close: (id) => post({ id, close: true }),
   }
+}
+
+/** On rooted TVs this installs apps for others: https://github.com/webosbrew/webos-homebrew-channel#luna-service */
+const HOMEBREW = 'luna://org.webosbrew.hbchannel.service'
+
+interface HomebrewReply { returnValue?: boolean; errorText?: string; progress?: number; finished?: boolean }
+
+function homebrew(method: string, params: object, on: (reply: HomebrewReply) => void) {
+  const bridge = new window.PalmServiceBridge!()
+  bridge.onservicecallback = (message) => on(JSON.parse(message) as HomebrewReply)
+  bridge.call(`${HOMEBREW}/${method}`, JSON.stringify(params))
+  return bridge
+}
+
+const rooted = () => new Promise<boolean>((resolve) => {
+  if (!window.PalmServiceBridge) return resolve(false)
+  setTimeout(() => resolve(false), 6000)
+  homebrew('checkRoot', {}, (reply) => resolve(reply.returnValue === true))
+})
+
+/** A Developer Mode app can't replace itself, so without root this only says that there is something new. */
+export function webosUpdates(net: Net): Updates {
+  let found: Release | null = null
+  let running: LunaRequest | null = null
+  const install = (on: (part: number) => void) => new Promise<void>((resolve, reject) => {
+    const { url, sha256 } = found!.webos!
+    // The TV closes Coax while it installs, so a good end is rarely heard.
+    running = homebrew('install', { ipkUrl: url, ipkHash: sha256, subscribe: true }, (reply) => {
+      if (reply.returnValue === false || reply.errorText) {
+        running?.cancel()
+        reject(new Error("The TV couldn't install the update. Coax is unchanged."))
+      } else if (reply.finished) resolve()
+      else if (reply.progress !== undefined) on(reply.progress / 100)
+    })
+  })
+  const updates: Updates = {
+    async check() {
+      found = await latest(net)
+      updates.install = found?.webos && (await rooted()) ? install : undefined
+      return found?.version ?? null
+    },
+  }
+  return updates
 }
 
 export function exitApp() {

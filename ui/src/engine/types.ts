@@ -95,6 +95,7 @@ export interface Prefs {
   pinnedGroups: string[]
   intro: boolean
   volume: number
+  updates: boolean
 }
 
 export interface AppState {

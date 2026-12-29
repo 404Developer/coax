@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { attach, sleep, until } from './cdp.mjs'
 
-const BROWSERS = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium-browser']
+const BROWSERS = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium-browser']
 /** The system knows which ports are free; several runs share this computer. */
 export const freePort = () => new Promise((done) => {
   const probe = createProbe().listen(0, '127.0.0.1', () => {
@@ -57,7 +57,7 @@ const everyFile = (dir) => readdirSync(dir, { recursive: true, withFileTypes: tr
 async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.find(existsSync), file = false, query = '', args = [], before = '', codecs = true } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'coax-e2e-'))
   const server = file ? null : await serve(`dist/${build}`)
-  const url = file ? `file:///${resolve(`dist/${build}/index.html`).replace(/\\/g, '/')}${query}` : `http://127.0.0.1:${server.address().port}/${query}`
+  const url = file ? `file:///${resolve(`dist/${build}/index.html`).replace(/\\/g, '/').replace(/^\//, '')}${query}` : `http://127.0.0.1:${server.address().port}/${query}`
   let child
   const open = async () => {
     const port = await freePort()
@@ -118,6 +118,85 @@ async function inWindows({ pairPort } = {}) {
   }
 }
 
+// ---- Mac ---------------------------------------------------------------------
+
+/** What a key types and its number on a Mac keyboard. */
+const MAC_KEYS = {
+  ArrowUp: ['\uF700', 126], ArrowDown: ['\uF701', 125], ArrowLeft: ['\uF702', 123], ArrowRight: ['\uF703', 124], PageUp: ['\uF72C', 116], PageDown: ['\uF72D', 121],
+  Enter: ['\r', 36], Escape: ['\x1b', 53], Backspace: ['\x7f', 51], Tab: ['\t', 48], ' ': [' ', 49], '/': ['/', 44], f: ['f', 3], g: ['g', 5],
+  ...Object.fromEntries([29, 18, 19, 20, 21, 23, 22, 26, 28, 25].map((code, digit) => [digit, [String(digit), code]])),
+}
+
+/** The app built with `--features drive`; see apps/desktop/src/drive.rs. */
+async function onMac({ pairPort } = {}) {
+  pairPort ??= await freePort()
+  const bundle = resolve(process.env.COAX_APP ?? 'target/drive/release/bundle/macos/Coax.app')
+  const data = mkdtempSync(join(tmpdir(), 'coax-e2e-'))
+  // Started the way a viewer does: the keychain is closed to background sessions.
+  const launch = (env) => execFileSync('open', ['-n', '-g', ...Object.entries({ COAX_DATA_DIR: join(data, 'coax'), ...env }).flatMap(([name, value]) => ['--env', `${name}=${value}`]), bundle])
+  let pid
+  return {
+    pairPort,
+    async open() {
+      const port = await freePort()
+      launch({ COAX_DRIVE_PORT: port, COAX_PAIR_PORT: pairPort })
+      const ask = async (path, body) => {
+        const response = await fetch(`http://127.0.0.1:${port}/${path}`, body === undefined ? {} : { method: 'POST', body })
+        if (!response.ok) throw new Error(`${path}: ${response.status} ${await response.text()}`)
+        return response
+      }
+      pid = Number(await until('the app', async () => (await ask('pid')).text(), 30000))
+      const logs = []
+      const act = (path, what) => ask(path, JSON.stringify(what))
+      const tap = async (key, down, repeat = false) => {
+        const known = MAC_KEYS[key]
+        if (known) return act('key', { down, repeat, text: known[0], code: known[1] })
+        // Media keys go to the system on a Mac, never to a window.
+        await page.eval(`void (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('${down ? 'keydown' : 'keyup'}', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`)
+      }
+      const page = {
+        logs,
+        async eval(expression) {
+          const answer = await (await ask('eval', expression)).json()
+          logs.push(...answer.logs)
+          if (answer.error) throw new Error(answer.error)
+          return answer.value
+        },
+        async key(key) { await tap(key, true); await tap(key, false); await sleep(60) },
+        async hold() {
+          await tap('Enter', true)
+          for (let i = 0; i < 9; i++) { await sleep(100); await tap('Enter', true, true) }
+          await tap('Enter', false)
+          await sleep(100)
+        },
+        async type(text) { for (const char of text) for (const down of [true, false]) await act('key', { down, text: char, code: MAC_KEYS[char]?.[1] ?? 0 }) },
+        mouse: (type, x, y) => act('mouse', { type, x, y }),
+        async click(x, y) { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.mouse(type, x, y) },
+        async send(method, { type, x, y, button }) {
+          if (method !== 'Input.dispatchMouseEvent' || button !== 'back') throw new Error(`${method} has no stand-in on a Mac`)
+          // The window host passes this button on as a page event, too.
+          await page.eval(`void document.elementFromPoint(${x}, ${y}).dispatchEvent(new MouseEvent('${type === 'mousePressed' ? 'mousedown' : 'mouseup'}', { button: 3, clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true }))`)
+        },
+        shot: async (file) => writeFileSync(file, Buffer.from(await (await ask('shot')).arrayBuffer())),
+        close() {},
+        buttons: async () => (await ask('buttons')).json(),
+      }
+      await until('the page', () => page.eval(`document.readyState === 'complete'`))
+      return page
+    },
+    async shut() {
+      process.kill(pid)
+      await until('the app to exit', () => { try { process.kill(pid, 0) } catch { return true } }, 8000)
+      await sleep(200)
+    },
+    files: () => readdirSync(join(data, 'coax')).map((name) => join(data, 'coax', name)).filter((f) => statSync(f).isFile()),
+    clean() {
+      launch({ COAX_DRIVE_FORGET: 1 })
+      wipe(data)
+    },
+  }
+}
+
 // ---- LG webOS ------------------------------------------------------------------
 
 /**
@@ -128,7 +207,16 @@ async function asWebos(exe, codecs, { pairPort } = {}) {
   pairPort ??= await freePort()
   const { server, key } = createRequire(import.meta.url)('../../apps/webos/service/relay.js')(pairPort)
   await new Promise((ready) => server.listen(0, '127.0.0.1', ready))
-  const before = `window.PalmServiceBridge = function () { this.call = () => setTimeout(() => this.onservicecallback(JSON.stringify({ returnValue: true, port: ${server.address().port}, key: '${key}' })), 30) }`
+  const before = `window.PalmServiceBridge = function () {
+    const reply = (data) => setTimeout(() => this.onservicecallback(JSON.stringify(data)), 30)
+    this.cancel = () => {}
+    this.call = (uri, params) => {
+      if (!/hbchannel/.test(uri)) return reply({ returnValue: true, port: ${server.address().port}, key: '${key}' })
+      // The Homebrew Channel of a rooted TV, when a test plugs one in.
+      if (window.homebrew) window.homebrew(uri.split('/').pop(), JSON.parse(params), reply)
+      else reply({ returnValue: false, errorCode: -1, errorText: 'Service does not exist' })
+    }
+  }`
   const app = await inBrowser('webos', { exe, file: true, before, codecs, args: codecs ? [] : ['--no-sandbox', '--disable-gpu'] })
   const hide = (page, hidden) => page.eval(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange')) })()`)
   return { ...app, pairPort, decoders: 1, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
@@ -295,4 +383,5 @@ export const TARGETS = {
   web: () => inBrowser('web'),
   webtv: () => inBrowser('web', { query: '?tv' }),
   windows: (_, options) => inWindows(options),
+  mac: (_, options) => onMac(options),
 }

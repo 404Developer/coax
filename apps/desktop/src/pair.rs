@@ -64,6 +64,16 @@ impl From<&str> for Problem {
 type Outcome = Result<Vec<String>, Problem>;
 type Typed = (String, oneshot::Sender<Outcome>);
 
+/// What the TV calls this computer.
+fn computer() -> Option<String> {
+    if let Ok(name) = std::env::var("COMPUTERNAME") {
+        return Some(name);
+    }
+    let told = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok()?;
+    let name = String::from_utf8(told.stdout).ok()?.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 #[derive(Default)]
 pub struct Pairing {
     /// Dropping a guard ends what it stands for.
@@ -140,7 +150,7 @@ impl Pairing {
         let lost = || "Coax couldn't reach the TV. Check that Coax is still open on it.".to_string();
         let stream = timeout(PATIENCE, TcpStream::connect(at)).await.map_err(|_| lost())?.map_err(|_| lost())?;
         let mut line = Framed::new(stream, LinesCodec::new_with_max_length(LONGEST_LINE));
-        let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "A computer".into());
+        let name = computer().unwrap_or_else(|| "A computer".into());
         say(&mut line, json!({ "hello": 1, "name": name })).await.ok_or_else(lost)?;
         let first = timeout(PATIENCE, hear(&mut line)).await.ok().flatten().ok_or_else(lost)?;
         let offer = first["offer"].as_str().ok_or_else(|| refusal(&first).to_string())?.to_string();
@@ -208,7 +218,7 @@ async fn converse(mut line: Line, mut offer: String, mut typed: mpsc::Receiver<T
 
 async fn attempt(line: &mut Line, offer: &mut String, code: &str, host: &Host) -> Outcome {
     let mut random = [0; RANDOM];
-    getrandom::fill(&mut random).map_err(|_| "Windows didn't provide random numbers.")?;
+    getrandom::fill(&mut random).map_err(|_| "The system didn't provide random numbers.")?;
     let sources = lock(&host.core).share();
     let answer = Answer::new(&digits(code), offer, &sources, &random).ok_or("The TV's answer made no sense.")?;
     say(line, json!({ "answer": answer.message, "sealed": answer.sealed })).await.ok_or(GONE)?;
