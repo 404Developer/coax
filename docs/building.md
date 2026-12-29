@@ -73,7 +73,8 @@ npm run test:e2e -- android previews   # one scenario
 
 End-to-end tests start their own demo provider and use a throwaway data folder. **On Android they
 clear the installed app's data first**, so run them on an emulator or a TV without your sources on it.
-The pairing scenario runs the Windows app and the webOS files together, so build both first.
+The pairing scenario runs the Windows app together with a TV app, so build both first. For an emulator it
+carries the computer's calls in, as an emulator can't be reached from the network.
 `webos5` and `webos6` need `CHROMIUM_68` and `CHROMIUM_79` to point at those browser versions.
 
 ## Releasing

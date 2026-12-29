@@ -78,6 +78,8 @@ logs and error messages. [How that works](docs/architecture.md#private-links).
 
 ### Copy sources to a TV
 
+![The TV showing a six-digit code to type on the computer](docs/images/pair-tv.jpg)
+
 1. Open Coax on the TV. Any screen will do.
 2. On the computer, open **Settings > Sources** and choose **Pair a TV**.
 3. The TV shows a six-digit code. Type it on the computer.

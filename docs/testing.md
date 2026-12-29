@@ -1,11 +1,11 @@
 # What was tested
 
-Version 0.2.0, 28 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
+Version 0.3.0, 29 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
 
 | | Tested on | Not tested |
 | --- | --- | --- |
-| Windows | The installed release, including an update from 0.1.0, Windows 11 | Windows 10, other graphics cards |
-| Android TV | Android 16 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.1.0 and started. (0.1.0 was set up and watched with only the remote.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
+| Windows | The app, and the new installer: install, update, reinstall, an older version over a newer one, removal with and without the saved data, and its silent modes, Windows 11 | Windows 10, other graphics cards, the installer on screens scaled above 100% |
+| Android TV | Android 14 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.2.0 and started. (0.2.0 was tested on Android 16.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
 
 The two old Chromium builds have no H.264 or AAC, so they check the interface, storage, sources,
@@ -13,14 +13,16 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 43 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
-  summer time), guide matching, two sources side by side, masking of private links, saved data.
-- **Playback, remote and Back, 46 tests:** connection limits, previews and their sound, reconnecting, fallback
+- **Core, 53 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+  summer time), guide matching, two sources side by side, masking of private links, saved data,
+  pairing with right, wrong and tampered codes.
+- **Playback, remote, Back and pairing, 52 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
-- **Windows host, 4 tests:** nothing private on disk in plain text, damaged files rejected, conversion
-  rules, streams spread over the proxy's ports.
+- **Windows host, 6 tests:** nothing private on disk in plain text, damaged files rejected, conversion
+  rules, streams spread over the proxy's ports,
+  finding TVs and talking to them.
 
 ## The apps, driven end to end
 
@@ -45,8 +47,18 @@ extra ones as real services do.
 | Coming back to the same channel after watching, saving or a data update, including far down a long list | Pass | Pass | Pass | Pass |
 | A mistyped guide link is explained, and correcting it works | Pass | Pass | Pass | Pass |
 | Filling in a form with only the remote | Edited directly | Pass, with the on-screen keyboard open | Pass | Pass |
+| Pairing: found without typing an address, a wrong code, declining on the TV, pairing again, cancelling on the computer; links stay masked on the TV | Pass, with the webOS files | Pass, with the Windows app | Pass, with the Windows app | Pass, with the Windows app |
 | 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
+
+## Pairing between two machines
+
+The Windows app also paired with the webOS service running on a Mac on the same network: the code
+appeared 1.5 seconds after the click, and Windows needed no firewall rule.
+
+Not tested: a physical TV of either kind. An emulator can't be reached from the network, so the Android
+test carries the computer's calls in to it. On LG TVs the open question is whether webOS lets an app's
+service hear them.
 
 ## A real service
 
@@ -78,6 +90,8 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 ## Known limits
 
 - **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
+- **Pairing:** copies sources once. Later changes need pairing again. Favourites and hidden categories
+  aren't copied. Networks that keep devices apart, such as guest Wi-Fi, stop it.
 - **Windows:** converting uses the processor. Interlaced H.264 isn't deinterlaced unless it is converted.
 - **Multiview:** eight channels were tested with 720p demo streams on one PC, not with a real service.
   Full HD channels need more bandwidth and a stronger graphics card.

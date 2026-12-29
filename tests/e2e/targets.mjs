@@ -1,8 +1,9 @@
 // Starts one isolated copy of the app: own profile, own mock provider.
 import { execFileSync, spawn } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createServer as createProbe } from 'node:net'
+import { connect, createServer as createProbe } from 'node:net'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
@@ -43,6 +44,10 @@ function serve(dir) {
   })
   return new Promise((ready) => server.listen(0, '127.0.0.1', () => ready(server)))
 }
+
+// A window another one covers counts as hidden, and a hidden app shows no previews.
+// Repeats what tauri.conf.json switches off, as only the last list counts.
+const UNCOVERED = '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding'
 
 const wipe = (dir) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* still locked; the system cleans its temp folder */ } }
 
@@ -94,7 +99,7 @@ async function inWindows({ pairPort } = {}) {
       const port = await freePort()
       child = spawn(exe, [], {
         stdio: 'ignore',
-        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), COAX_PAIR_PORT: String(pairPort), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio` },
+        env: { ...process.env, COAX_DATA_DIR: join(data, 'coax'), COAX_PAIR_PORT: String(pairPort), WEBVIEW2_USER_DATA_FOLDER: join(data, 'webview'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio ${UNCOVERED}` },
       })
       const page = await attach(port, (t) => t.url.includes('tauri.localhost'))
       // Tests hold a fixed layout whatever the screen scaling.
@@ -137,6 +142,44 @@ const REMOTE = {
   ...Object.fromEntries([...'0123456789'].map((n) => [n, 7 + Number(n)])),
 }
 
+/**
+ * An emulator sits behind a router of its own, where nothing on the network can
+ * call it. This answers the computer's calls in its place and carries them in.
+ */
+async function carryIn(run) {
+  const [pairPort, inside] = [await freePort(), await freePort()]
+  run('emu', 'redir', 'add', `udp:${inside}:26290`)
+  const open = [], forwards = []
+  const door = createSocket('udp4')
+  door.on('message', (call, caller) => {
+    const line = createSocket('udp4')
+    open.push(line)
+    line.on('message', (answer) => {
+      const tv = JSON.parse(answer)
+      const port = Number(run('forward', 'tcp:0', `tcp:${tv.port}`))
+      forwards.push(port)
+      const way = createProbe((from) => {
+        const to = connect(port, '127.0.0.1')
+        from.pipe(to).pipe(from)
+        for (const end of [from, to]) end.on('error', () => { from.destroy(); to.destroy() })
+      })
+      open.push(way)
+      way.listen(0, () => door.send(JSON.stringify({ ...tv, port: way.address().port }), caller.port, caller.address))
+    })
+    line.send(call, inside, '127.0.0.1')
+  })
+  await new Promise((ready) => door.bind(pairPort, ready))
+  return {
+    pairPort,
+    close() {
+      door.close()
+      for (const end of open) end.close()
+      for (const port of new Set(forwards)) run('forward', '--remove', `tcp:${port}`)
+      run('emu', 'redir', 'del', `udp:${inside}`)
+    },
+  }
+}
+
 /** A device or emulator over adb, driven with real remote keys. */
 async function onAndroid() {
   const adb = process.env.ADB ?? join(process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA ?? '', 'Android/Sdk'), 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb')
@@ -162,12 +205,24 @@ async function onAndroid() {
     await sleep(1500)
     return { ok: (down) => send({ command: 'inject', events: [1, OK, down, 0, 0, 0] }), unplug: () => { tool.stdin.end(); tool.kill() } }
   }
+  let door
   return {
     reach: (p) => `http://10.0.2.2:${p}`,
+    /** Puts the device on one network with this computer: the same provider link works on both. */
+    async join(mock) {
+      run('reverse', `tcp:${mock.port}`, `tcp:${mock.port}`)
+      if (run('get-serialno').toString().startsWith('emulator-')) door = await carryIn(run)
+      return { url: `http://127.0.0.1:${mock.port}`, pairPort: door?.pairPort ?? 26290 }
+    },
     async open() {
       port = await freePort()
-      shell('am', 'start', '-n', `${APP}/.MainActivity`, ...(process.env.COAX_DECODERS ? ['--ei', 'decoders', process.env.COAX_DECODERS] : []))
-      const pid = await until('the app process', () => shell('pidof', APP))
+      const start = () => shell('am', 'start', '-n', `${APP}/.MainActivity`, ...(process.env.COAX_DECODERS ? ['--ei', 'decoders', process.env.COAX_DECODERS] : []))
+      const running = () => { try { return shell('pidof', APP) } catch { return '' } }
+      start()
+      // Clearing the app's data ends its last task a little later, which can take a new one with it.
+      await sleep(700)
+      if (!running()) start()
+      const pid = await until('the app process', running)
       await until('the page', () => { run('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`); return true })
       const page = await attach(port, (t) => t.url.includes('coax.androidplatform.net'))
       await until('the native bridge', () => page.eval(`!!window.coaxPlayerEvent`))
@@ -224,7 +279,11 @@ async function onAndroid() {
     async comeBack() { shell('am', 'start', '-n', `${APP}/.MainActivity`) },
     /** Everything in the app's private folder, as one archive. */
     archive: () => run('exec-out', 'run-as', APP, 'tar', 'c', '.'),
-    clean: () => shell('pm', 'clear', APP),
+    clean() {
+      door?.close()
+      run('reverse', '--remove-all')
+      shell('pm', 'clear', APP)
+    },
   }
 }
 

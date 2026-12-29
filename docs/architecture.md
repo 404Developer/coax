@@ -58,6 +58,13 @@ The window has no system frame. `ui/src/platform/titlebar.tsx` draws the bar, an
 it. Windows still handles resizing, dragging, double-click to maximise and snapping to the edges. The
 snap menu that appears over the system's own maximise button isn't available; Win+Z opens it.
 
+## The Windows installer
+
+`apps/desktop/installer/installer.nsi` is Tauri's own template with the pages swapped for the ones in
+`coax.nsh`. What gets installed, registered and removed is unchanged, so updates over older versions and
+the `/S` and `/P` switches work as before. The note at the top of the template says which Tauri version to
+compare it with when updating Tauri. `node tools/installer-art.mjs` redraws its pictures.
+
 ## Private links
 
 - The core masks everything after the host name before text reaches the interface or a log. Settings

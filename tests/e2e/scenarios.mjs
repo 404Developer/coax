@@ -731,15 +731,22 @@ export const scenarios = {
   },
 
   async 'pairing a TV with the computer'({ page, mock, shot, note, kind, app }) {
-    if (kind !== 'windows' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
+    if (kind !== 'windows' && kind !== 'android' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
     if (!existsSync(process.env.COAX_EXE ?? 'target/release/coax.exe')) return note('needs the Windows app: npm run desktop:build')
     // The other half is just as real, and they find each other over the network.
     const onPc = kind === 'windows'
-    const other = await TARGETS[onPc ? 'webos' : 'windows'](mock, { pairPort: app.pairPort })
+    const { url, pairPort } = app.join ? await app.join(mock) : { url: mock.url, pairPort: app.pairPort }
+    mock.url = url
+    const other = await TARGETS[onPc ? 'webos' : 'windows'](mock, { pairPort })
     const otherPage = await other.open()
     const [pc, tv] = onPc ? [page, otherPage] : [otherPage, page]
     const code = () => until('a code on the TV', async () => (await text(tv, '.pair__code')).replace(/\D/g, ''))
-    const type = (digits) => fill(pc, 'Code shown on LG TV', digits)
+    const label = () => pc.eval(`[...document.querySelectorAll('.settings input')].map((i) => i.getAttribute('aria-label') || '').find((name) => name.startsWith('Code shown on ')) || ''`)
+    let name
+    const type = async (digits) => {
+      name = (await until('a field for the code', label)).replace('Code shown on ', '')
+      await fill(pc, `Code shown on ${name}`, digits)
+    }
     try {
       await firstRun(pc)
       await addHarbour(pc, mock)
@@ -754,7 +761,7 @@ export const scenarios = {
       await until('a new code', async () => (await code()) !== first)
       await until('the reason on the computer', async () => /isn't the code/.test(await text(pc, '.settings')))
       await type(await code())
-      await until('the computer to say so', async () => /Harbour TV is on LG TV now/.test(await text(pc, '.settings')))
+      await until('the computer to say so', async () => (await text(pc, '.settings')).includes(`Harbour TV is on ${name} now`))
       // Nothing was pressed on the TV, and it goes on to Home by itself.
       await until('Home on the TV', () => has(tv, '.home .card'), 30000)
       assert.equal(await has(tv, '.pair'), false)
@@ -781,6 +788,7 @@ export const scenarios = {
       await code()
       await press(pc, 'Cancel', '.settings')
       await until('the code to go', async () => !(await has(tv, '.pair')))
+      note(`paired with ${name}`)
       for (const line of otherPage.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
     } finally {
       await other.shut(otherPage).catch(() => {})
