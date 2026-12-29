@@ -39,10 +39,11 @@ import org.json.JSONObject
 import java.util.Locale
 
 private val MISSING = setOf(404, 410, 416)
+private val MOVIE = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
 
 typealias Report = (id: Int, type: String, data: String) -> Unit
 
-/** The main player and at most one preview, placed where the page says. */
+/** The channels on screen and at most one preview, placed where the page says. */
 class Players(private val root: FrameLayout, private val web: View, private val report: Report) {
     private val open = mutableMapOf<Int, Stream>()
     private val above = mutableSetOf<Int>()
@@ -59,8 +60,11 @@ class Players(private val root: FrameLayout, private val web: View, private val 
      * its surface, and not every decoder survives being given another.
      */
     fun place(id: Int, layout: String, x: Float, y: Float, width: Float, height: Float) {
-        val view = open[id]?.view ?: return
+        val stream = open[id] ?: return
+        val view = stream.view
         val over = layout == "over"
+        stream.fit(layout == "cover" || width > 0.6f)
+        stream.watched = layout == "cover" || layout == "tile"
         val unit = root.width.toFloat()
         val place = if (layout == "cover") {
             FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -130,6 +134,8 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
 
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, if (main) 50_000 else 20_000, 800, 2_500)
+            // Several channels at once have to share the app's memory.
+            .setTargetBufferBytes(if (main) C.LENGTH_UNSET else 16 shl 20)
             .build()
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).setLoadControl(load).build()
         player.addListener(this)
@@ -256,16 +262,33 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
 
     fun sound(volume: Float, muted: Boolean) {
         val level = if (muted) 0f else volume
-        if (level > 0) {
-            // A preview becoming the main player gets its sound here.
-            if (C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes) {
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).clearVideoSizeConstraints().build()
-            }
-            player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        val off = C.TRACK_TYPE_AUDIO in player.trackSelectionParameters.disabledTrackTypes
+        // A silent picture doesn't need its sound decoded, and many TVs pass on
+        // only one Dolby stream at a time.
+        val idle = level == 0f && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+        if (if (level > 0) off else idle && !off) {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !off).build()
         }
+        // Only what is heard holds the TV's audio: a second holder would pause the first.
+        player.setAudioAttributes(MOVIE, level > 0)
         player.volume = level
-        view.keepScreenOn = level > 0
+        heard = level > 0
+    }
+
+    /** The TV stays awake for anything watched or heard, muted or not. */
+    private var heard = false
+        set(value) { field = value; view.keepScreenOn = value || watched }
+    var watched = false
+        set(value) { field = value; view.keepScreenOn = value || heard }
+
+    private var large = main
+
+    /** Small pictures don't need the largest version of a channel. */
+    fun fit(large: Boolean) {
+        if (large == this.large) return
+        this.large = large
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .apply { if (large) clearVideoSizeConstraints() else setMaxVideoSize(1280, 720) }.build()
     }
 
     fun resume() = player.play()

@@ -162,7 +162,7 @@ async function onAndroid() {
     reach: (p) => `http://10.0.2.2:${p}`,
     async open() {
       port = await freePort()
-      shell('am', 'start', '-n', `${APP}/.MainActivity`)
+      shell('am', 'start', '-n', `${APP}/.MainActivity`, ...(process.env.COAX_DECODERS ? ['--ei', 'decoders', process.env.COAX_DECODERS] : []))
       const pid = await until('the app process', () => shell('pidof', APP))
       await until('the page', () => { run('forward', `tcp:${port}`, `localabstract:webview_devtools_remote_${pid}`); return true })
       const page = await attach(port, (t) => t.url.includes('coax.androidplatform.net'))
@@ -189,6 +189,8 @@ async function onAndroid() {
         await sleep(300)
       }
       page.shot = async (file) => writeFileSync(file, run('exec-out', 'screencap', '-p'))
+      // A silent player has its audio track switched off, and reports so.
+      page.walls = () => page.eval(`Object.keys(window.__players).map(Number).sort((a, b) => a - b).map((id) => window.__players[id]).map((p) => ({ time: p.playing ? Date.now() / 1000 : 0, width: p.playing ? 1 : 0, muted: !(p.audio || []).some((t) => t.active) }))`)
       page.moving = async (selector, timeout) => {
         const [host] = [selector.replace(/^\.(theatre|dock|guide__stage)$/, '.$1 .theatre__video, .$1 .dock__video, .$1 .card__preview')]
         const state = await until(`${selector} to report playing`, () => page.eval(`Object.values(window.__players).filter((p) => p.playing).pop()`), timeout)

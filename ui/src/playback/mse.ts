@@ -60,7 +60,7 @@ class TsMedia extends ElementMedia {
     player.on(mpegts.Events.LOADING_COMPLETE, () => this.fail(new StreamFailure('server', 'The stream ended.')))
     player.attachMediaElement(this.video)
     player.load()
-    void this.video.play().catch(() => {})
+    this.run()
   }
 
   protected release() {
@@ -88,8 +88,8 @@ class HlsMedia extends ElementMedia {
     const hls = new Hls({
       backBufferLength: main ? 120 : 10,
       maxBufferLength: main ? 30 : 8,
-      // A preview doesn't need more than the smallest picture that fills it.
-      capLevelToPlayerSize: !main,
+      // No more picture than fits the place it plays in.
+      capLevelToPlayerSize: true,
       startLevel: main ? -1 : 0,
     })
     this.hls = hls

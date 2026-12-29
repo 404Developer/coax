@@ -15,6 +15,7 @@ val signing = Properties().apply {
 }
 
 android {
+    buildFeatures { buildConfig = true }
     namespace = "app.coaxtv.player"
     compileSdk = 36
 

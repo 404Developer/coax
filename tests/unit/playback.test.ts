@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConnectionLedger, type SourceLimits } from '../../ui/src/playback/ledger'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConnectionLedger, type Role, type SourceLimits } from '../../ui/src/playback/ledger'
 import { PlaybackManager, type Backend, type Media, type MediaEvents } from '../../ui/src/playback/manager'
+import { split } from '../../ui/src/playback/wall'
 import { StreamFailure, type Engine, type OpenedStream, type OpenOptions } from '../../ui/src/engine/types'
 
 /** A provider that counts what is really open, like the server would. */
@@ -40,7 +41,7 @@ class FakeBackend implements Backend {
   converts = true
   opened: { stream: OpenedStream; role: string; events: MediaEvents; media: Media & { calls: string[] } }[] = []
   startMs = 3
-  open(stream: OpenedStream, role: 'main' | 'preview', events: MediaEvents) {
+  open(stream: OpenedStream, role: Role, events: MediaEvents) {
     const calls: string[] = []
     const note = (name: string) => (...args: unknown[]) => void calls.push([name, ...args.map(String)].join(' '))
     const media = {
@@ -75,6 +76,8 @@ beforeEach(() => {
   backend = new FakeBackend()
   build()
 })
+
+afterEach(() => { vi.useRealTimers() })
 
 describe('preview limits', () => {
   it('previews beside the main player when two connections are allowed', async () => {
@@ -297,4 +300,182 @@ describe('under random use', () => {
     expect(provider.live.size).toBe(0)
     expect(ledger.open('p')).toBe(0)
   }, 30_000)
+})
+
+describe('several channels at once', () => {
+  const many = (n: number, provider = 'p') => Array.from({ length: n }, (_, i) => ({ id: `${provider}${i + 1}`, provider }))
+  /** Which channels can be heard, going by the last thing each player was told. */
+  const heard = () => backend.opened
+    .filter(({ media }) => !media.calls.includes('close') && !media.calls.filter((c) => c.startsWith('sound')).pop()!.endsWith('true'))
+    .map(({ stream }) => stream.token.split('#')[0])
+
+  beforeEach(() => { limits.max = 0 })
+
+  it('plays eight, and only the one in front is heard', async () => {
+    await manager.arrange(many(8))
+    await settle(20)
+    expect(manager.tiles.map((t) => t.phase)).toEqual(Array(8).fill('playing'))
+    expect(provider.live.size).toBe(8)
+    expect(heard()).toEqual(['p1'])
+    manager.focus(manager.tiles[4].id)
+    expect(manager.main.channel).toBe('p5')
+    expect(heard()).toEqual(['p5'])
+    manager.sound(0.4, true)
+    expect(heard()).toEqual([])
+    manager.sound(0.4, false)
+    expect(heard()).toEqual(['p5'])
+  })
+
+  it('silences one before another is heard', async () => {
+    await manager.arrange(many(2))
+    await settle(20)
+    const order: string[] = []
+    for (const { stream, media } of backend.opened) media.sound = (volume, muted) => void order.push(`${stream.token.split('#')[0]} ${muted ? 'off' : volume}`)
+    manager.focus(manager.tiles[1].id)
+    expect(order).toEqual(['p1 off', 'p2 1'])
+  })
+
+  it('never shows more than the device can', async () => {
+    backend.decoders = 3
+    build()
+    await manager.arrange(many(6))
+    await settle(20)
+    expect(manager.tiles).toHaveLength(3)
+    expect(provider.peak).toBe(3)
+  })
+
+  it('keeps the streams of channels that stay', async () => {
+    await manager.arrange(many(3))
+    await settle(20)
+    const [, two] = manager.tiles
+    await manager.arrange([many(3)[1], { id: 'new', provider: 'p' }], 'p2')
+    await settle(20)
+    expect(manager.tiles.map((t) => t.channel)).toEqual(['p2', 'new'])
+    expect(manager.tiles[0].id).toBe(two.id)
+    expect(manager.frontId).toBe(two.id)
+    expect(provider.total).toBe(4)
+    expect([...provider.live.values()].sort()).toEqual(['new', 'p2'])
+    expect(heard()).toEqual(['p2'])
+  })
+
+  it('swaps only the channel in front', async () => {
+    await manager.arrange(many(3))
+    await settle(20)
+    manager.focus(manager.tiles[1].id)
+    await manager.play({ id: 'x', provider: 'p' })
+    await settle(20)
+    expect(manager.tiles.map((t) => t.channel)).toEqual(['p1', 'x', 'p3'])
+    expect(heard()).toEqual(['x'])
+    // One that is already there gets the ring instead of a second stream.
+    await manager.play(many(3)[2])
+    expect(manager.main.channel).toBe('p3')
+    expect(provider.total).toBe(4)
+  })
+
+  it('says when the source has no streams left for another', async () => {
+    vi.useFakeTimers()
+    build()
+    limits.max = 2
+    void manager.arrange(many(3))
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(manager.tiles.map((t) => t.phase)).toEqual(['playing', 'playing', 'failed'])
+    expect(manager.tiles[2].error?.message).toMatch(/allows 2 streams at once/)
+    expect(provider.peak).toBe(2)
+    vi.useRealTimers()
+  })
+
+  it('leaves the others alone when one fails', async () => {
+    provider.fail = (channel) => (channel === 'p2' ? new StreamFailure('missing', 'Not there') : null)
+    await manager.arrange(many(3))
+    await settle(20)
+    expect(manager.tiles.map((t) => t.phase)).toEqual(['playing', 'failed', 'playing'])
+  })
+
+  it('closes everything on stop', async () => {
+    await manager.arrange(many(5))
+    await settle(20)
+    await manager.stop()
+    expect(provider.live.size).toBe(0)
+    expect(manager.tiles).toHaveLength(1)
+    expect(manager.main).toMatchObject({ phase: 'idle', channel: null })
+  })
+
+  it('stays within every limit whatever is pressed', async () => {
+    let seed = 7
+    const random = (n: number) => ((seed = (seed * 16807) % 2147483647) % n)
+    limits.max = 3
+    const channels = many(9)
+    for (let i = 0; i < 160; i++) {
+      const act = random(6)
+      if (act === 0) void manager.arrange(channels.filter(() => random(3) === 0).slice(0, 5))
+      else if (act === 1) void manager.play(channels[random(9)])
+      else if (act === 2) manager.focus(manager.tiles[random(manager.tiles.length)].id)
+      else if (act === 3) void manager.startPreview(channels[random(9)], host)
+      else if (act === 4) void manager.stopPreview()
+      else if (random(4) === 0) void manager.stop()
+      await settle(random(7))
+      expect(provider.live.size).toBeLessThanOrEqual(3)
+      expect(heard().length).toBeLessThanOrEqual(1)
+    }
+    await Promise.all([manager.stopPreview(), manager.stop()])
+    await settle()
+    expect(provider.live.size).toBe(0)
+    expect(provider.peak).toBeLessThanOrEqual(3)
+    expect(ledger.open('p')).toBe(0)
+  })
+})
+
+describe('sound in previews', () => {
+  it('is heard while nothing else plays, and gives way to a channel', async () => {
+    await manager.startPreview(a, host)
+    await settle(20)
+    const last = (i: number) => backend.opened[i].media.calls.filter((c) => c.startsWith('sound')).pop()
+    expect(last(0)).toBe('sound 1 false')
+    await manager.play(b)
+    await settle(20)
+    await manager.startPreview(a, host)
+    await settle(20)
+    expect(last(2)).toBe('sound 0 true')
+    // The channel stops, and the preview gets its voice back.
+    await manager.stop()
+    expect(last(2)).toBe('sound 1 false')
+  })
+
+  it('can be turned off', async () => {
+    manager.previewSound = false
+    await manager.startPreview(a, host)
+    await settle(20)
+    expect(backend.opened[0].media.calls).toContain('sound 0 true')
+    expect(backend.opened[0].media.calls).not.toContain('sound 1 false')
+  })
+})
+
+describe('sharing the screen', () => {
+  it('makes every picture as large as it can be', () => {
+    const shape = (n: number, ratio?: number) => {
+      const parts = split(n, ratio)
+      return [new Set(parts.map((p) => p.left.toFixed(3))).size, new Set(parts.map((p) => p.top.toFixed(3))).size, +parts[0].width.toFixed(3)]
+    }
+    expect(split(1)).toEqual([{ left: 0, top: 0, width: 1, height: 1 }])
+    expect(shape(2)).toEqual([2, 1, 0.5])
+    expect(shape(4)).toEqual([2, 2, 0.5])
+    expect(shape(6)).toEqual([3, 2, 0.333])
+    expect(split(8)[0].width).toBeCloseTo(1 / 3)
+    // A very wide window holds them in one row.
+    expect(shape(3, 48 / 9)).toEqual([3, 1, 0.333])
+  })
+
+  it('never overlaps or leaves the screen', () => {
+    for (let n = 1; n <= 8; n++) for (const ratio of [1, 4 / 3, 16 / 9, 21 / 9, 32 / 9]) {
+      const parts = split(n, ratio)
+      expect(parts).toHaveLength(n)
+      parts.forEach((p, i) => {
+        expect(Math.min(p.left, p.top)).toBeGreaterThan(-1e-6)
+        expect(Math.max(p.left + p.width, p.top + p.height)).toBeLessThan(1 + 1e-6)
+        for (const q of parts.slice(i + 1)) {
+          expect(p.left + p.width <= q.left + 1e-6 || q.left + q.width <= p.left + 1e-6 || p.top + p.height <= q.top + 1e-6 || q.top + q.height <= p.top + 1e-6).toBe(true)
+        }
+      })
+    }
+  })
 })

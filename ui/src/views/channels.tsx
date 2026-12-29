@@ -4,7 +4,7 @@ import { Grid } from '../components/grid'
 import { count } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, dropPreview, modality, revision, setViewArg, state, viewArg, wantPreview } from '../store'
+import { call, dropPreview, modality, revision, state, viewArg, wantPreview } from '../store'
 import { steady } from '../steady'
 
 const preview = (channel: Channel) => {
@@ -21,7 +21,6 @@ export const Channels = () => {
   const total = () => shown().reduce((n, c) => n + c.count, 0)
   onMount(() => { if (!viewArg()) focusFirst(list) })
   onCleanup(dropPreview)
-  onCleanup(() => setViewArg(null))
   onCleanup(onAction((action) => {
     // Back returns to the category list before leaving the screen.
     if (action !== 'back' || list.contains(document.activeElement) || !document.activeElement?.closest('.grid')) return false

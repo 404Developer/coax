@@ -30,7 +30,7 @@ async function desktop(): Promise<Platform> {
     name: 'desktop',
     tv: false,
     engine: new TauriEngine(),
-    backend: (classify) => new MseBackend(4, true, classify),
+    backend: (classify) => new MseBackend(9, true, classify),
     exit: () => void win.close(),
     fullscreen: {
       toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
@@ -77,7 +77,8 @@ async function web(): Promise<Platform> {
     name: 'web',
     tv: new URLSearchParams(location.search).has('tv'),
     engine: new WasmEngine(direct, ['mse']),
-    backend: (classify) => new MseBackend(4, false, classify),
+    // Browsers open six connections to one server at most, and pictures need some.
+    backend: (classify) => new MseBackend(5, false, classify),
     exit: () => {},
   }
 }

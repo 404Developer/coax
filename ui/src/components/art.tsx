@@ -9,13 +9,15 @@ const broken = new Set<string>()
 
 function Picture(props: { src?: string; class: string; onReady?: (el: HTMLImageElement) => void; fallback: () => any }) {
   const [failed, setFailed] = createSignal(false)
-  createEffect(() => setFailed(!props.src || broken.has(props.src)))
+  // A picture can fail after its row has gone, when `props` can't be read any more.
+  let src = ''
+  createEffect(() => { src = props.src ?? ''; setFailed(!src || broken.has(src)) })
   return (
     <Show when={props.src && !failed()} fallback={props.fallback()}>
       <img
         class={props.class} src={reachable(props.src!)} alt="" loading="lazy" decoding="async" draggable={false} referrerpolicy="no-referrer"
         onLoad={(e) => (e.currentTarget.naturalWidth < 8 ? setFailed(true) : e.currentTarget.classList.add('is-ready'))}
-        onError={() => { broken.add(props.src!); setFailed(true) }}
+        onError={() => { broken.add(src); setFailed(true) }}
       />
     </Show>
   )

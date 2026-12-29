@@ -3,7 +3,7 @@ import type { Channel, Programme } from '../engine/types'
 import { day, progress, span, time } from '../format'
 import { focusFirst, resume } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, clock, setDetails, setPrefs, state, toggleFavourite, watch, type Details } from '../store'
+import { call, clock, openPicker, player, setDetails, setPrefs, state, toggleFavourite, watch, type Details } from '../store'
 import { Art, Logo } from './art'
 import { Button, Meter, Tags } from './brand'
 
@@ -45,6 +45,7 @@ export const Sheet = (props: { details: Details }) => {
           <div class="buttons" data-nav="row">
             <Button label={live() ? 'Watch live' : `Watch ${channel().title} now`} icon="play" kind="primary" default onPress={() => watch(channel())} />
             <Button label={channel().favourite ? 'Saved' : 'Save channel'} icon="heart" active={channel().favourite} onPress={() => void toggleFavourite(channel())} />
+            <Show when={player.capacity > 1}><Button label="Add to multiview" icon="multi" onPress={() => openPicker(channel())} /></Show>
             <Button label={`Hide ${channel().group}`} onPress={() => { setDetails(null); void setPrefs({ hiddenGroups: [...state.prefs.hiddenGroups, group()] }) }} />
           </div>
           <Show when={upcoming().length}>

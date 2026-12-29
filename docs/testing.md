@@ -1,11 +1,11 @@
 # What was tested
 
-Version 0.1.0, 28 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
+Version 0.2.0, 28 December 2026, on one Windows 11 PC. **Nothing has been tested on a physical TV yet.**
 
 | | Tested on | Not tested |
 | --- | --- | --- |
-| Windows | The release program and its installer, Windows 11 | Windows 10, other graphics cards |
-| Android TV | Android 16 TV emulator with remote key events, software video decoding. The signed release was also set up and watched with only the remote. | Real TVs and boxes, their hardware decoders, Dolby passthrough |
+| Windows | The installed release, including an update from 0.1.0, Windows 11 | Windows 10, other graphics cards |
+| Android TV | Android 16 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.1.0 and started. (0.1.0 was set up and watched with only the remote.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |
 
 The two old Chromium builds have no H.264 or AAC, so they check the interface, storage, sources,
@@ -15,10 +15,12 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 - **Core, 43 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data.
-- **Playback and remote, 29 tests:** connection limits, previews, reconnecting, fallback players, a
-  random-use test that checks the limit is never passed, key mapping, press against hold,
+- **Playback and remote, 42 tests:** connection limits, previews and their sound, reconnecting, fallback
+  players, several channels at once, sharing the screen, random-use tests that check the limit is never
+  passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
-- **Windows host, 3 tests:** nothing private on disk in plain text, damaged files rejected, conversion rules.
+- **Windows host, 4 tests:** nothing private on disk in plain text, damaged files rejected, conversion
+  rules, streams spread over the proxy's ports.
 
 ## The apps, driven end to end
 
@@ -30,6 +32,10 @@ extra ones as real services do.
 | First run, add a source, Home, guide, play from the guide | Pass | Pass | Pass | Pass, without video |
 | Previews follow focus, one at a time, never past the limit; selecting one keeps its connection | Pass | Pass | Pass | Needs video |
 | Hover previews, and previews turned off | Pass | No mouse | Pass | Needs video |
+| Several channels at once: the limit, one sound that follows the ring, enlarging without reconnecting, the corner, removing one | Pass, 8 channels | Pass, 2 channels. Also 4, with a test-only switch, as the emulator reports room for 2 | Not offered: one decoder | Not offered |
+| The player's **TV guide** button opens the guide on the channel being watched | Pass | Pass | Pass | Pass |
+| Long titles stay clear of the top bar | Pass | Pass | Pass | Pass |
+| Title bar: buttons, maximise and restore, full screen. Resizing edges, double-click and minimise were checked separately. | Pass | No window | No window | No window |
 | Formats (below) | Pass | Pass | Pass | Needs video |
 | Missing channel, and a stream that drops and reconnects | Pass | Pass | Pass | Needs video |
 | Other devices using the account's streams | Pass | Pass | Pass | Needs video |
@@ -72,6 +78,8 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 
 - **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
 - **Windows:** converting uses the processor. Interlaced H.264 isn't deinterlaced unless it is converted.
+- **Multiview:** eight channels were tested with 720p demo streams on one PC, not with a real service.
+  Full HD channels need more bandwidth and a stronger graphics card.
 - **Android TV:** raw MPEG-TS can be paused but not rewound. HLS can. The system may keep the Guide button.
 - **webOS:** one video at a time, so previews stop while a channel plays in the corner. LG removes
   Developer Mode apps when the mode runs out.

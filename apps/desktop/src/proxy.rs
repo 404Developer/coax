@@ -39,6 +39,8 @@ pub struct Stream {
     body: Source,
     /// The HLS stream a converted one reads from.
     parent: Option<String>,
+    /// Set when registered.
+    port: u16,
 }
 
 enum Source {
@@ -207,7 +209,7 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
             });
         }
     }
-    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None }, recipe))
+    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None, port: 0 }, recipe))
 }
 
 /// Which codecs the web player needs converted.
@@ -229,14 +231,25 @@ fn choose(probe: &tsprobe::Probe, options: &Options) -> Option<Recipe> {
     (video || audio).then_some(Recipe { video, audio })
 }
 
-fn register(host: &Arc<Host>, stream: Stream, recipe: Option<Recipe>) -> Opened {
+/// The web engine opens at most six connections to one address and every live
+/// stream holds one, so streams are spread over a few.
+fn quietest(ports: &[u16], used: impl Iterator<Item = u16>) -> u16 {
+    let used: Vec<u16> = used.collect();
+    ports.iter().copied().min_by_key(|port| used.iter().filter(|u| *u == port).count()).unwrap_or_default()
+}
+
+fn register(host: &Arc<Host>, mut stream: Stream, recipe: Option<Recipe>) -> Opened {
     let token = token();
     let (path, kind) = match &stream.body {
         Source::Bytes(_) => (format!("ts/{token}"), "ts"),
         Source::Hls(_) => (format!("hls/{token}/0"), "hls"),
     };
-    lock(&host.streams).insert(token.clone(), stream);
-    Opened { url: format!("http://127.0.0.1:{}/{}/{path}", host.port, host.key), token, kind, converted: recipe.map(Recipe::describe) }
+    let mut streams = lock(&host.streams);
+    let port = quietest(&host.ports, streams.values().map(|s| s.port));
+    stream.port = port;
+    streams.insert(token.clone(), stream);
+    drop(streams);
+    Opened { url: format!("http://127.0.0.1:{port}/{}/{path}", host.key), token, kind, converted: recipe.map(Recipe::describe) }
 }
 
 async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, options: &Options) -> Result<Opened, Failure> {
@@ -245,7 +258,7 @@ async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, op
     let source = Source::Hls(Arc::new(Hls { links: Mutex::new(links), head, _slot: slot }));
     let (_, closed) = watch::channel(true);
     let stop = CancellationToken::new();
-    let playlist = register(host, Stream { stop: stop.clone(), closed, body: source, parent: None }, None);
+    let playlist = register(host, Stream { stop: stop.clone(), closed, body: source, parent: None, port: 0 }, None);
     if !options.convert {
         return Ok(playlist);
     }
@@ -262,7 +275,7 @@ async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, op
         tokio::select! { () = task.1.cancelled() => {}, () = drain(&task.0, "HLS", child, tx) => {} }
         let _ = done.send(true);
     });
-    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token) }, Some(recipe)))
+    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token), port: 0 }, Some(recipe)))
 }
 
 /// Connects and reads just enough to know what the stream is.
@@ -505,5 +518,18 @@ mod tests {
         assert!(links.by_id.len() <= 4001 && links.by_id.len() == links.by_url.len());
         assert_eq!(links.id("master"), 0);
         assert_eq!(links.id("segment-5999"), 6000);
+    }
+
+    #[test]
+    fn no_address_gets_more_streams_than_the_web_engine_allows() {
+        let ports = [1, 2, 3];
+        let mut used = Vec::new();
+        for _ in 0..9 {
+            used.push(super::quietest(&ports, used.iter().copied()));
+        }
+        assert!(ports.iter().all(|p| used.iter().filter(|u| *u == p).count() == 3));
+        // Whatever closes in between, the emptiest one is next.
+        used.retain(|p| *p != 2);
+        assert_eq!(super::quietest(&ports, used.into_iter()), 2);
     }
 }

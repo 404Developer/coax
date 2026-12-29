@@ -6,7 +6,7 @@ import type { Source, SourceState } from '../engine/types'
 import { call, saveSource, state } from '../store'
 
 const HOURS: [number, string][] = [[60, '1 h'], [180, '3 h'], [360, '6 h'], [720, '12 h'], [1440, '1 day'], [2880, '2 days'], [10080, '1 week']]
-const CONNECTIONS: [number, string][] = [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [0, 'Unlimited']]
+const CONNECTIONS: [number, string][] = [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [8, '8'], [0, 'Unlimited']]
 
 const blank = (): Source => ({
   id: '', name: '', adapter: 'm3u', settings: {}, epgUrls: [''], usePlaylistEpg: true, playlistRefreshMin: 1440, epgRefreshMin: 720,
@@ -62,7 +62,7 @@ export const SourceForm = (props: { source?: SourceState; brief?: boolean; onSav
       </For>
       <Choice
         label="Streams allowed at once" value={form.maxConnections} options={CONNECTIONS} onChange={(n) => setForm('maxConnections', n)}
-        help="What your plan allows across all devices. Coax counts the main player and previews against it."
+        help="What your plan allows across all devices. Coax counts every channel on screen and previews against it."
       />
       <Show when={more()} fallback={<Button label="More options" onPress={() => setMore(true)} />}>
         <Choice label="Keep free for other devices" value={form.reservedConnections} options={[[0, 'None'], [1, '1'], [2, '2']]} onChange={(n) => setForm('reservedConnections', n)} help="Previews never use these. The main player still can." />

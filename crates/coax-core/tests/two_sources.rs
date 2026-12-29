@@ -84,6 +84,14 @@ fn guide_window_is_clipped_and_paged() {
     let titles: Vec<_> = g["rows"][0]["programmes"].as_array().unwrap().iter().map(|p| p["title"].clone()).collect();
     assert_eq!(titles, ["Coastal Focus"]);
     assert!(core.call("guide", &json!({ "from": 5, "to": 5 }), NOW).is_err());
+    // The guide can open on a channel: its place in the list, or nothing if it isn't there.
+    let all = core.call("guide", &json!({ "limit": 50, "from": half_past, "to": half_past + 1800 }), NOW).unwrap();
+    for (at, row) in all["rows"].as_array().unwrap().iter().enumerate() {
+        let found = core.call("guide", &json!({ "find": row["id"], "limit": 0, "from": half_past, "to": half_past + 1800 }), NOW).unwrap();
+        assert_eq!(found["at"], at);
+        assert_eq!(found["rows"].as_array().unwrap().len(), 0);
+    }
+    assert!(core.call("guide", &json!({ "find": "nobody", "from": half_past, "to": half_past + 1800 }), NOW).unwrap()["at"].is_null());
 }
 
 #[test]

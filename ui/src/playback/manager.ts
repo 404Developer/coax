@@ -1,4 +1,5 @@
-// One main player and at most one preview, whatever the interface asks for.
+// Up to eight channels on screen and at most one preview, whatever the interface
+// asks for. One of the channels is in front: it is heard, and controls act on it.
 
 import { StreamFailure, type Engine, type OpenedStream } from '../engine/types'
 import { ConnectionLedger, type Refusal, type Role } from './ledger'
@@ -21,10 +22,11 @@ export interface MediaState {
 
 /**
  * Where the picture goes: `cover` fills the screen behind the interface,
- * `under` fills `host` with interface drawn on top, `over` floats above the page.
- * Players that are page elements treat them alike; Android has to layer views.
+ * `tile` is a part of that screen, `under` fills `host` with interface drawn on
+ * top, `over` floats above the page. Players that are page elements treat them
+ * alike; Android has to layer views.
  */
-export type Layout = 'cover' | 'under' | 'over'
+export type Layout = 'cover' | 'tile' | 'under' | 'over'
 
 /** One playing stream on some platform's player. */
 export interface Media {
@@ -63,6 +65,9 @@ export interface MainState extends MediaState {
   converted?: string
 }
 
+/** One channel on screen. */
+export interface TileState extends MainState { id: number }
+
 export interface PreviewState {
   channel: string | null
   playing: boolean
@@ -73,9 +78,13 @@ export interface PreviewState {
 /** Which link and player to use; kept while reconnecting. */
 interface How { convert?: boolean; attempt?: number; first?: number }
 
+interface Place { el: HTMLElement; layout: Layout }
+
 interface Session {
   target: Target
   role: Role
+  /** Where it plays; previews have none. */
+  slot: Slot | null
   lease: number
   events: MediaEvents
   stream: OpenedStream | null
@@ -88,165 +97,250 @@ interface Session {
 }
 
 const RETRIES = [1000, 2500, 5000, 10000]
-const START_TIMEOUT = { main: 20000, preview: 9000 }
+const START_TIMEOUT = { main: 20000, tile: 20000, preview: 9000 }
 const ATTEMPTS = 4
+export const MAX_TILES = 8
 const PREVIEW_PAUSE = 5 * 60 * 1000
 const FAILED_PREVIEW_MEMORY = 60 * 1000
 
 const quiet: MediaState = { paused: false, buffering: true, soundOnly: false, silent: false, behind: 0, rewindable: 0, audio: [], subtitles: [] }
 
+const idle: MainState = { phase: 'idle', channel: null, error: null, converted: undefined, ...quiet }
+
+/** A place on screen that plays one channel after another. */
+class Slot {
+  state: MainState = idle
+  session: Session | null = null
+  target: Target | null = null
+  host: Place | null = null
+  /** Raised whenever the slot moves on, so that late answers are ignored. */
+  ticket = 0
+  constructor(readonly id: number) {}
+}
+
 export class PlaybackManager {
-  main: MainState = { phase: 'idle', channel: null, error: null, ...quiet }
   preview: PreviewState = { channel: null, playing: false, refusal: null }
   onchange: () => void = () => {}
   /** Called once when a source starts refusing previews. */
   onlimit: (source: string) => void = () => {}
+  /** Whether previews may be heard while nothing else plays. */
+  previewSound = true
+  /** Channels this device can show at once. */
+  readonly capacity: number
 
-  private mainSession: Session | null = null
+  private slots: Slot[] = [new Slot(1)]
+  private front = this.slots[0]
+  private nextSlot = 2
   private previewSession: Session | null = null
-  private mainTicket = 0
   private previewTicket = 0
-  private mainHost: { el: HTMLElement; layout: Layout } | null = null
-  private previewHost: { el: HTMLElement; layout: Layout } | null = null
+  private previewHost: Place | null = null
   private volume = 1
   private muted = false
   private failedPreviews = new Map<string, number>()
   /** Where to start among each source's links and players. */
   private first = new Map<string, number>()
 
-  constructor(private engine: Pick<Engine, 'open' | 'close'>, private backend: Backend, private ledger: ConnectionLedger) {}
+  constructor(private engine: Pick<Engine, 'open' | 'close'>, private backend: Backend, private ledger: ConnectionLedger) {
+    this.capacity = Math.min(MAX_TILES, backend.decoders)
+  }
 
-  // ---- main player ---------------------------------------------------------
+  /** The channel in front. */
+  get main(): MainState { return this.front.state }
+  get frontId() { return this.front.id }
+  get tiles(): TileState[] { return this.slots.map((slot) => ({ ...slot.state, id: slot.id })) }
 
+  // ---- channels on screen ----------------------------------------------------
+
+  /** Plays a channel in front, in place of the one that was there. */
   async play(target: Target) {
-    if (this.main.channel === target.id && (this.main.phase === 'playing' || this.main.phase === 'opening')) return
-    const ticket = ++this.mainTicket
+    const elsewhere = this.slots.find((s) => s !== this.front && s.state.channel === target.id)
+    if (elsewhere) this.focus(elsewhere.id)
+    const slot = this.front
+    if (slot.state.channel === target.id && (slot.state.phase === 'playing' || slot.state.phase === 'opening')) return
+    const ticket = ++slot.ticket
     const live = this.previewSession
     if (live && live.target.id === target.id && this.preview.playing && !live.closed) {
       // The preview already shows this channel: keep its connection and go big.
       this.previewSession = null
       this.previewTicket++
       this.preview = { channel: null, playing: false, refusal: null }
-      const old = this.mainSession
-      this.mainSession = live
+      const old = slot.session
+      slot.session = live
+      slot.target = target
       live.role = 'main'
-      live.events = this.mainEvents(live, ticket, 0)
+      live.slot = slot
+      live.events = this.slotEvents(live, slot, ticket, 0)
       this.ledger.promote(live.lease)
-      this.setMain({ ...quiet, phase: 'playing', channel: target.id, error: null, buffering: false, converted: live.stream?.converted })
-      live.media!.sound(this.volume, this.muted)
-      this.show(live.media!)
+      this.setSlot(slot, { ...idle, phase: 'playing', channel: target.id, buffering: false, converted: live.stream?.converted })
+      this.soundAll()
+      this.show(slot)
       if (old) await this.end(old)
       return
     }
-    this.setMain({ ...quiet, phase: 'opening', channel: target.id, error: null, converted: undefined })
-    // The main player comes first: its room is made before it asks for any.
-    await Promise.all([this.stopPreview(), this.endMain()])
-    await this.start(target, ticket, 0, {})
+    this.setSlot(slot, { ...idle, phase: 'opening', channel: target.id })
+    // What was asked for comes first: its room is made before it asks for any.
+    await Promise.all([this.stopPreview(), this.endSlot(slot)])
+    await this.start(slot, target, ticket, 0, {})
   }
 
   retry() {
-    const { channel } = this.main
-    const target = channel && this.lastTarget
-    if (!target) return
-    this.main.phase = 'idle'
+    const { target } = this.front
+    if (!target || !this.front.state.channel) return
+    this.front.state = { ...this.front.state, phase: 'idle' }
     return this.play(target)
   }
-  private lastTarget: Target | null = null
 
-  private async start(target: Target, ticket: number, tries: number, how: How) {
-    this.lastTarget = target
-    const stale = () => ticket !== this.mainTicket
+  /** Shows exactly these channels. Those already on screen keep their streams. */
+  async arrange(targets: Target[], front?: string) {
+    const wanted = targets.slice(0, this.capacity)
+    if (!wanted.length) return this.stop()
+    const kept = this.slots.filter((s) => s.state.phase !== 'failed' && wanted.some((t) => t.id === s.state.channel))
+    const dropped = this.slots.filter((s) => !kept.includes(s))
+    const added: Slot[] = []
+    this.slots = wanted.map((target) => {
+      const same = kept.find((s) => s.state.channel === target.id)
+      if (same) return same
+      const slot = new Slot(this.nextSlot++)
+      slot.target = target
+      slot.state = { ...idle, phase: 'opening', channel: target.id }
+      added.push(slot)
+      return slot
+    })
+    this.front = this.slots.find((s) => s.state.channel === front) ?? (this.slots.includes(this.front) ? this.front : this.slots[0])
+    dropped.forEach((slot) => slot.ticket++)
+    this.soundAll()
+    this.onchange()
+    const tickets = added.map((slot) => ++slot.ticket)
+    await Promise.all([this.stopPreview(), ...dropped.map((slot) => this.endSlot(slot))])
+    await Promise.all(added.map((slot, i) => this.start(slot, slot.target!, tickets[i], 0, {})))
+  }
+
+  /** Brings a channel to the front: it is the one that is heard. */
+  focus(id: number) {
+    const slot = this.slots.find((s) => s.id === id)
+    if (!slot || slot === this.front) return
+    this.front = slot
+    this.soundAll()
+    this.onchange()
+  }
+
+  private async start(slot: Slot, target: Target, ticket: number, tries: number, how: How) {
+    const stale = () => ticket !== slot.ticket
     if (stale()) return
+    slot.target = target
     const lease = await this.ledger.take(target.provider, 'main')
     if (stale()) return void (lease !== null && this.ledger.release(lease))
     if (lease === null) {
-      return this.failMain(new StreamFailure('limit', 'All connections on this source are in use. Another device may be watching.'))
+      const max = this.ledger.max(target.provider)
+      const ours = this.slots.filter((s) => s !== slot && s.session?.target.provider === target.provider).length
+      return this.failSlot(slot, new StreamFailure('limit', max > 0 && ours >= max
+        ? `This source allows ${max} ${max === 1 ? 'stream' : 'streams'} at once, and ${max === 1 ? 'it is' : 'they are'} already on screen.`
+        : 'All connections on this source are in use. Another device may be watching.'))
     }
-    const session = this.session(target, 'main', lease)
-    session.events = this.mainEvents(session, ticket, tries, how)
-    this.mainSession = session
+    const session = this.session(target, this.slots.length > 1 ? 'tile' : 'main', lease, slot)
+    session.events = this.slotEvents(session, slot, ticket, tries, how)
+    slot.session = session
     await this.connect(session, how)
   }
 
-  private mainEvents(session: Session, ticket: number, tries: number, how: How = {}): MediaEvents {
+  private slotEvents(session: Session, slot: Slot, ticket: number, tries: number, how: How = {}): MediaEvents {
     let attempts = tries
-    const current = () => ticket === this.mainTicket && this.mainSession === session && !session.closed
+    const current = () => ticket === slot.ticket && slot.session === session && !session.closed
     return {
       playing: () => {
         if (!current()) return
         attempts = 0
-        this.setMain({ phase: 'playing', buffering: false, error: null })
+        this.setSlot(slot, { phase: 'playing', buffering: false, error: null })
       },
-      state: (state) => { if (current()) this.setMain(state) },
+      state: (state) => { if (current()) this.setSlot(slot, state) },
       failed: async (error) => {
         if (!current()) return
         const { target } = session
         const wait = this.end(session)
-        this.mainSession = null
+        slot.session = null
         if (error.kind === 'format') {
           // Try the next link, then conversion, before giving up.
           const attempt = (how.attempt ?? 0) + 1
           await wait
-          if (this.backend.converts && !how.convert) return this.start(target, ticket, attempts, { convert: true })
-          if (!this.backend.converts && attempt < ATTEMPTS) return this.start(target, ticket, attempts, { ...how, attempt })
-          return ticket === this.mainTicket ? this.failMain(error) : undefined
+          if (this.backend.converts && !how.convert) return this.start(slot, target, ticket, attempts, { convert: true })
+          if (!this.backend.converts && attempt < ATTEMPTS) return this.start(slot, target, ticket, attempts, { ...how, attempt })
+          return ticket === slot.ticket ? this.failSlot(slot, error) : undefined
         }
         const again = error.kind === 'server' || error.kind === 'offline' || (error.kind === 'limit' && attempts === 0)
         if (!again || attempts >= RETRIES.length) {
           await wait
-          return ticket === this.mainTicket ? this.failMain(error) : undefined
+          return ticket === slot.ticket ? this.failSlot(slot, error) : undefined
         }
-        this.setMain({ phase: 'retrying', buffering: true })
+        this.setSlot(slot, { phase: 'retrying', buffering: true })
         await Promise.all([wait, delay(error.kind === 'limit' ? 3000 : RETRIES[attempts])])
-        await this.start(target, ticket, attempts + 1, how)
+        await this.start(slot, target, ticket, attempts + 1, how)
       },
     }
   }
 
-  private failMain(error: StreamFailure) {
-    this.setMain({ phase: 'failed', buffering: false, error: { kind: error.kind, message: error.message } })
+  private failSlot(slot: Slot, error: StreamFailure) {
+    this.setSlot(slot, { phase: 'failed', buffering: false, error: { kind: error.kind, message: error.message } })
   }
 
+  /** Stops everything that is on screen. */
   async stop() {
-    this.mainTicket++
-    this.setMain({ ...quiet, phase: 'idle', channel: null, error: null })
-    await this.endMain()
+    const all = this.slots
+    this.slots = [this.front]
+    all.forEach((slot) => slot.ticket++)
+    this.setSlot(this.front, idle)
+    await Promise.all(all.map((slot) => this.endSlot(slot)))
   }
 
-  private async endMain() {
-    const session = this.mainSession
-    this.mainSession = null
+  private async endSlot(slot: Slot) {
+    const { session } = slot
+    slot.session = null
     if (session) await this.end(session)
   }
 
-  /** Attaches to the player's place on screen, unless that has gone. */
-  private show(media: Media) {
-    if (this.mainHost && this.mainHost.el.isConnected !== false) media.attach(this.mainHost.el, this.mainHost.layout)
+  /** Attaches to the slot's place on screen, unless that has gone. */
+  private show(slot: Slot) {
+    if (slot.host && slot.host.el.isConnected !== false) slot.session?.media?.attach(slot.host.el, slot.host.layout)
   }
 
-  attachMain(el: HTMLElement, layout: Layout) {
-    this.mainHost = { el, layout }
-    this.mainSession?.media?.attach(el, layout)
+  attach(id: number, el: HTMLElement, layout: Layout) {
+    const slot = this.slots.find((s) => s.id === id)
+    if (!slot) return
+    slot.host = { el, layout }
+    slot.session?.media?.attach(el, layout)
   }
 
   sound(volume: number, muted: boolean) {
     this.volume = volume
     this.muted = muted
-    this.mainSession?.media?.sound(volume, muted)
+    this.soundAll()
+  }
+
+  /** One thing is heard at a time. What falls silent goes first, so a TV's audio is free for the next. */
+  private soundAll() {
+    const busy = this.slots.some((s) => s.state.phase !== 'idle' && s.state.phase !== 'failed')
+    const all = this.slots.map((s) => ({ media: s.session?.media, silent: this.muted || s !== this.front }))
+    all.push({ media: this.previewSession?.media, silent: this.muted || !this.previewSound || busy })
+    for (const wanted of [true, false]) {
+      for (const { media, silent } of all) if (silent === wanted) media?.sound(silent ? 0 : this.volume, silent)
+    }
   }
 
   control(use: (media: Media) => void) {
-    if (this.mainSession?.media) use(this.mainSession.media)
+    const media = this.front.session?.media
+    if (media) use(media)
   }
 
-  private setMain(change: Partial<MainState>) {
-    this.main = { ...this.main, ...change }
+  private setSlot(slot: Slot, change: Partial<MainState>) {
+    const before = slot.state.phase
+    slot.state = { ...slot.state, ...change }
+    // A preview gets its voice back once nothing else plays.
+    if (slot.state.phase !== before && this.previewSession?.media) this.soundAll()
     this.onchange()
   }
 
   // ---- preview -------------------------------------------------------------
 
-  /** Shows a silent preview in `host`, replacing any other preview. */
+  /** Shows a preview in `host`, replacing any other preview. */
   async startPreview(target: Target, el: HTMLElement, layout: Layout = 'over') {
     const host = { el, layout }
     if (this.preview.channel === target.id && this.previewSession) {
@@ -262,8 +356,8 @@ export class PlaybackManager {
     this.setPreview({ channel: target.id, playing: false, refusal: null })
     if (old) await this.end(old)
     if (stale()) return
-    // The main player already shows this channel; a second stream adds nothing.
-    if (this.main.channel === target.id && this.main.phase !== 'failed') return
+    // It is already on screen; a second stream adds nothing.
+    if (this.slots.some((s) => s.state.channel === target.id && s.state.phase !== 'failed')) return
     const failedAt = this.failedPreviews.get(target.id) ?? 0
     if (Date.now() - failedAt < FAILED_PREVIEW_MEMORY) return this.setPreview({ refusal: 'failed' })
     await this.openPreview(target, ticket, 0)
@@ -271,12 +365,12 @@ export class PlaybackManager {
 
   private async openPreview(target: Target, ticket: number, attempt: number): Promise<void> {
     const stale = () => ticket !== this.previewTicket
-    const refusal = this.main.phase === 'opening' ? 'busy' : this.ledger.refusal(target.provider)
+    const refusal = this.slots.some((s) => s.state.phase === 'opening') ? 'busy' : this.ledger.refusal(target.provider)
     if (refusal) return this.setPreview({ refusal })
     const lease = await this.ledger.take(target.provider, 'preview')
     if (lease === null) return this.setPreview({ refusal: 'busy' })
     if (stale()) return void this.ledger.release(lease)
-    const session = this.session(target, 'preview', lease)
+    const session = this.session(target, 'preview', lease, null)
     const current = () => !stale() && this.previewSession === session && !session.closed
     session.events = {
       playing: () => { if (current()) this.setPreview({ playing: true }) },
@@ -315,9 +409,9 @@ export class PlaybackManager {
 
   // ---- shared --------------------------------------------------------------
 
-  private session(target: Target, role: Role, lease: number): Session {
+  private session(target: Target, role: Role, lease: number, slot: Slot | null): Session {
     const events = null as unknown as MediaEvents
-    return { target, role, lease, events, stream: null, media: null, abort: new AbortController(), opening: Promise.resolve(), closed: null }
+    return { target, role, slot, lease, events, stream: null, media: null, abort: new AbortController(), opening: Promise.resolve(), closed: null }
   }
 
   private async connect(session: Session, how: How) {
@@ -351,14 +445,10 @@ export class PlaybackManager {
     if (session.closed) return
     const stream = session.stream!
     session.media = this.backend.open(stream, session.role, events)
-    if (session.role === 'main') {
-      if (stream.converted) this.setMain({ converted: stream.converted })
-      session.media.sound(this.volume, this.muted)
-      this.show(session.media)
-    } else {
-      session.media.sound(0, true)
-      if (this.previewHost) session.media.attach(this.previewHost.el, this.previewHost.layout)
-    }
+    if (session.slot && stream.converted) this.setSlot(session.slot, { converted: stream.converted })
+    this.soundAll()
+    if (session.slot) this.show(session.slot)
+    else if (this.previewHost) session.media.attach(this.previewHost.el, this.previewHost.layout)
   }
 
   /**

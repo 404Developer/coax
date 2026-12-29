@@ -6,7 +6,7 @@ import { PreviewNote } from '../components/stage'
 import { count, day, progress, span, time } from '../format'
 import { focus, focusFirst, move } from '../nav/focus'
 import { onAction, pressOrHold } from '../nav/keys'
-import { call, clock, details, dropPreview, go, modality, platform, preview, revision, setDetails, state, theatre, wantPreview, watch } from '../store'
+import { call, clock, details, dropPreview, go, modality, platform, preview, revision, setDetails, setViewArg, state, theatre, viewArg, wantPreview, watch } from '../store'
 import { steady } from '../steady'
 
 const HALF = 1800
@@ -81,6 +81,35 @@ export const Guide = () => {
     source(); block()
     for (let c = Math.floor(top() / ROWS); c <= Math.floor((top() + size().rows + 6) / ROWS); c++) void load(c)
   })
+  // Coming from a channel, the guide opens on it: in this list if it is there,
+  // or else in one that has it.
+  const find = async (id: string) => {
+    const now = { from: clock(), to: clock() + HALF, limit: 0, find: id }
+    const { name: _, ...only } = filter()
+    const looks = [
+      { apply: () => {}, params: { ...only, guided: guided() && !only.list } },
+      { apply: () => setFilter({ name: 'All channels' }), params: { guided: guided() } },
+      { apply: () => { setFilter({ name: 'All channels' }); setGuided(false) }, params: { guided: false } },
+    ]
+    for (const { apply, params } of looks) {
+      const { at, total } = await call<{ at: number | null; total: number }>('guide', { ...now, ...params })
+      if (at === null) continue
+      batch(apply)
+      batch(() => {
+        setTotal(total)
+        setStart(floor())
+        setCursor(clock())
+        setRow(at)
+        setTop(Math.max(0, Math.min(at - 1, total - size().rows)))
+      })
+      return
+    }
+  }
+  createEffect(on(viewArg, (id) => {
+    if (!id) return
+    setViewArg(null)
+    void find(id)
+  }))
   // Keep the timeline at the present unless the viewer moved ahead.
   createEffect(on(clock, () => {
     if (start() < floor()) setStart(floor())

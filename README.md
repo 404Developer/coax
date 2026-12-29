@@ -9,10 +9,13 @@ links, and it isn't tied to any provider.
 
 - **Home** with what's on now by theme, your saved channels and where you left off
 - **TV guide** in local time, about three days ahead, with details and a preview of the chosen channel
-- **Live previews** when you hover or focus a channel, after a delay you choose, or not at all
+- **Multiview:** up to eight channels side by side. You hear the one with the ring around it
+- **Live previews**, with sound, when you hover or focus a channel. Set the delay, mute them or turn them off
 - **Connection limits per source**, so previews never use up the streams your plan allows
 - **Search** across channels and the next 24 hours of programmes
 - **Several sources at once**, each with its own guide links, refresh times and limits
+
+![Multiview, with eight channels playing and a ring around the one you hear](docs/images/multiview.jpg)
 
 | Guide | Player |
 | --- | --- |
@@ -72,6 +75,20 @@ connections, paste both links and set the limit to 2.
 Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
 logs and error messages. [How that works](docs/architecture.md#private-links).
 
+## Watch several channels at once
+
+Choose **Multiview** in the top bar or in the player, pick your channels, then **Watch together**.
+A channel's details also have **Add to multiview**.
+
+- Arrows or a click move the ring, and the sound goes with it.
+- OK, Enter or a double-click enlarges a channel. Back shows them all again.
+- Down from the last row reaches the controls. Browsing keeps every channel playing in the corner.
+- Picking a channel while you browse swaps out the one with the ring.
+
+Each channel uses one of the streams your source allows. With a limit of 2 you can watch two channels
+from it, or more by adding channels from another source. How many fit also depends on the device: eight
+on Windows, fewer on most Android TVs, and one on LG TVs, where multiview isn't offered.
+
 ## Controls
 
 | | Remote | Keyboard |
@@ -81,7 +98,7 @@ logs and error messages. [How that works](docs/architecture.md#private-links).
 | Back | Back | Esc or Backspace |
 | Change channel | CH up and down, or number keys | Page Up and Page Down, or number keys |
 | Pause, stop | Play/Pause, Stop | Space |
-| Guide, search | Guide | G, / |
+| Guide, search | Guide, or **TV guide** in the player | G, / |
 | Guide: options, search, day before, day after | Red, green, yellow, blue | |
 | Volume, mute, full screen | the TV's own | + and -, M, F |
 

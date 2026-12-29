@@ -22,15 +22,34 @@ tools/mock-provider demo provider with real connection limits
 
 Every open stream is a lease in `ui/src/playback/ledger.ts`.
 
-- There is one main player and at most one preview.
-- The main player comes first. Its room is made before it asks for a stream.
+- There are up to eight channels on screen and at most one preview. Each channel on screen has a slot in
+  `ui/src/playback/manager.ts`, and the slot in front is the one that is heard.
+- Channels on screen come before previews. Their room is made before they ask for a stream.
+- The multiview picker refuses a channel that would pass the source's limit, and says why.
 - A preview starts only if it fits the source's limit, minus the streams kept free for other devices.
 - Moving on closes the old preview before the next one opens. Channels passed quickly are never opened.
 - Selecting a channel that is being previewed keeps its connection.
 - A lease ends when the stream has really closed, not when closing was asked for.
 - If the source refuses a preview because other devices use the account, previews on it pause for five
-  minutes. The main player tries once more, then explains.
+  minutes. A channel on screen tries once more, then explains.
 - Previews stop when you leave the channel, after three idle minutes, and when a TV app is put aside.
+
+## Several channels at once
+
+- One thing is heard at a time. What falls silent is told first, so a TV's audio is free for the next.
+  On Android a silent channel also stops decoding its sound and gives up audio focus, because a second
+  holder would pause the first.
+- Enlarging a channel moves the others out of sight at their own size, so nothing reconnects.
+- The web engine opens at most six connections to one address and every stream holds one, so the
+  Windows proxy listens on three ports and spreads streams over them.
+- Android reports how many videos its hardware decodes at once. Coax also leaves about 40 MB of the
+  app's memory for each, and counts software decoders as two at most.
+
+## The Windows title bar
+
+The window has no system frame. `ui/src/platform/titlebar.tsx` draws the bar, and the page starts below
+it. Windows still handles resizing, dragging, double-click to maximise and snapping to the edges. The
+snap menu that appears over the system's own maximise button isn't available; Win+Z opens it.
 
 ## Private links
 

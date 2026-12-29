@@ -101,8 +101,9 @@ const Sources = () => {
 const Viewing = () => (
   <div class="form">
     <h1 class="page__title">Viewing</h1>
-    <Toggle label="Live previews" help="Plays a silent preview when you stay on a channel. Each preview uses one of the source’s streams." value={state.prefs.previews} onChange={(previews) => void setPrefs({ previews })} />
+    <Toggle label="Live previews" help="Plays a channel when you stay on it for a moment. Each preview uses one of the source’s streams." value={state.prefs.previews} onChange={(previews) => void setPrefs({ previews })} />
     <Show when={state.prefs.previews}>
+      <Toggle label="Sound in previews" help="Previews are silent while a channel plays in the corner." value={state.prefs.previewSound} onChange={(previewSound) => void setPrefs({ previewSound })} />
       <Choice label="Start a preview after" value={state.prefs.previewDelayMs} options={[[500, '0.5 s'], [800, '0.8 s'], [1500, '1.5 s'], [3000, '3 s']]} onChange={(previewDelayMs) => void setPrefs({ previewDelayMs })} />
     </Show>
     <Choice label="Clock" value={state.prefs.clock} options={[['auto', 'Automatic'], ['12', '12-hour'], ['24', '24-hour']]} onChange={(clock) => void setPrefs({ clock })} />
@@ -140,7 +141,7 @@ const KEYS: [string, string][] = platformKeys()
 
 function platformKeys(): [string, string][] {
   if (__PLATFORM__ === 'desktop' || __PLATFORM__ === 'web') {
-    return [['Arrow keys, Enter', 'Move and select'], ['Esc or Backspace', 'Back'], ['Page Up, Page Down', 'Previous or next channel'], ['Space', 'Pause'], ['F or F11', 'Full screen'], ['M, + and −', 'Mute and volume'], ['G and /', 'Guide and search'], ['0 to 9', 'Go to a channel number'], ['Hold Enter or right-click', 'Details']]
+    return [['Arrow keys, Enter', 'Move and select'], ['Esc or Backspace', 'Back'], ['Page Up, Page Down', 'Previous or next channel'], ['Space', 'Pause'], ['F or F11', 'Full screen'], ['M, + and −', 'Mute and volume'], ['G and /', 'Guide and search'], ['Arrow keys in multiview', 'Choose which channel you hear'], ['Enter in multiview', 'Enlarge that channel'], ['0 to 9', 'Go to a channel number'], ['Hold Enter or right-click', 'Details']]
   }
   return [['Arrows, OK', 'Move and select'], ['Hold OK', 'Details'], ['Back', 'Back, then stop the mini player'], ['Channel up and down', 'Previous or next channel'], ['Red, green', 'Guide categories and search'], ['Yellow, blue', 'Previous or next day in the guide'], ['0 to 9', 'Go to a channel number']]
 }

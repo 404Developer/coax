@@ -70,23 +70,29 @@ export function resume(): boolean {
   return nearest ? focus(nearest) : focusFirst()
 }
 
+/** The closest of `pool` in a direction, or null when nothing lies there. */
+export function nearest(from: HTMLElement, pool: HTMLElement[], direction: Direction): HTMLElement | null {
+  const box = from.getBoundingClientRect()
+  let best: HTMLElement | null = null
+  let bestScore = Infinity
+  for (const el of pool) {
+    const s = el === from ? null : score(box, el.getBoundingClientRect(), direction)
+    if (s !== null && s < bestScore) [best, bestScore] = [el, s]
+  }
+  return best
+}
+
 export function move(direction: Direction): boolean {
   const from = focused()
   const root = scope()
   if (!from) return focusFirst(root)
-  const box = from.getBoundingClientRect()
   const row = from.closest<HTMLElement>('[data-nav="row"]')
   const sideways = direction === 'left' || direction === 'right'
-  const pool = reachable(sideways && row ? row : root).filter((el) => el !== from && (sideways || !row || !row.contains(el)))
-  let best: HTMLElement | null = null
-  let bestScore = Infinity
-  for (const el of pool) {
-    const s = score(box, el.getBoundingClientRect(), direction)
-    if (s !== null && s < bestScore) [best, bestScore] = [el, s]
-  }
+  let best = nearest(from, reachable(sideways && row ? row : root).filter((el) => sideways || !row || !row.contains(el)), direction)
   if (!best && sideways && row && !row.hasAttribute('data-closed')) {
     // Leaving a row sideways is allowed when something sits beside the whole row.
     const edge = row.getBoundingClientRect()
+    let bestScore = Infinity
     for (const el of reachable(root).filter((el) => !row.contains(el))) {
       const s = score(edge, el.getBoundingClientRect(), direction)
       if (s !== null && s < bestScore) [best, bestScore] = [el, s]

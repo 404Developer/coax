@@ -65,6 +65,8 @@ impl Default for Provider {
 #[serde(rename_all = "camelCase", default)]
 pub struct Prefs {
     pub previews: bool,
+    /// Previews are heard while nothing else plays.
+    pub preview_sound: bool,
     pub preview_delay_ms: u32,
     pub clock: String,
     pub hidden_groups: Vec<String>,
@@ -78,6 +80,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             previews: true,
+            preview_sound: true,
             preview_delay_ms: 800,
             clock: "auto".into(),
             hidden_groups: Vec::new(),

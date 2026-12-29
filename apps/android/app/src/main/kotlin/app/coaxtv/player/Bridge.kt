@@ -2,23 +2,35 @@ package app.coaxtv.player
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.os.Build
 import android.webkit.JavascriptInterface
 
 /** What the page can call. Calls arrive on a WebView thread. */
 class Bridge(private val activity: Activity, private val players: Players) {
     private fun ui(work: () -> Unit) = activity.runOnUiThread(work)
 
-    /** How many videos can play at once: two needs hardware that says so. */
+    /**
+     * How many videos can play at once. Software decoders claim dozens, so past
+     * two only what the hardware says counts, and each needs memory for its buffer.
+     */
     @JavascriptInterface
     fun decoders(): Int {
+        // Emulators report too little to test with.
+        if (BuildConfig.DEBUG) activity.intent.getIntExtra("decoders", 0).let { if (it > 0) return it }
         val manager = activity.getSystemService(ActivityManager::class.java)
         if (manager.isLowRamDevice) return 1
-        val instances = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { !it.isEncoder && it.supportedTypes.any { type -> type.equals("video/avc", ignoreCase = true) } }
-            .maxOfOrNull { it.getCapabilitiesForType("video/avc").maxSupportedInstances } ?: 1
-        return instances.coerceIn(1, 2)
+        fun most(of: List<MediaCodecInfo>) = of.maxOfOrNull { it.getCapabilitiesForType("video/avc").maxSupportedInstances } ?: 1
+        val room = manager.largeMemoryClass / 40
+        return maxOf(most(codecs).coerceAtMost(2), most(codecs.filter(::hardware)).coerceAtMost(room)).coerceIn(1, 9)
     }
+
+    private fun hardware(codec: MediaCodecInfo) =
+        if (Build.VERSION.SDK_INT >= 29) codec.isHardwareAccelerated
+        else !codec.name.startsWith("OMX.google.") && !codec.name.startsWith("c2.android.")
 
     @JavascriptInterface
     fun open(id: Int, url: String, kind: String, headers: String, main: Boolean) = ui { players.open(id, url, kind, headers, main) }

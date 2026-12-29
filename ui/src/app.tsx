@@ -5,11 +5,12 @@ import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import {
-  background, details, dropPreview, go, main, modality, platform, playing, refreshStale, retryPreview, revision, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
+  background, details, dropPreview, go, main, modality, openGuide, picking, platform, playing, refreshStale, retryPreview, revision, setModality, setTheatre, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
 import { Home } from './views/home'
+import { Picker } from './views/picker'
 import { Dock, Theatre } from './views/player'
 import { Search } from './views/search'
 import { Settings } from './views/settings'
@@ -71,7 +72,7 @@ export const App = () => {
   createEffect(on(theatre, (open) => { if (open) dropPreview(); else queueMicrotask(resume) }, { defer: true }))
   // New data can take away the very item the viewer was on.
   createEffect(on(revision, () => setTimeout(() => {
-    if (modality() === 'keys' && !setup() && !theatre() && !details() && !editing()) resume()
+    if (modality() === 'keys' && !setup() && !theatre() && !details() && !picking() && !editing()) resume()
   }, 400), { defer: true }))
   createEffect(on(view, () => setTimeout(() => { if (!focused() && !editing()) focus(document.querySelector<HTMLElement>(`[data-tab="${view()}"]`)) }, 400), { defer: true }))
 
@@ -84,7 +85,7 @@ export const App = () => {
       case 'up': case 'down': case 'left': case 'right': return move(action) || true
       // Still held from whatever opened this; only a new press counts.
       case 'ok': return repeat || press()
-      case 'guide': go('guide'); return true
+      case 'guide': openGuide(); return true
       case 'search': go('search'); return true
       case 'mute': toggleMute(); return true
       case 'fullscreen': void platform.fullscreen?.toggle(); return true
@@ -136,6 +137,7 @@ export const App = () => {
             </main>
           </div>
           <Show when={playing()}><Show when={theatre()} fallback={<Dock />}><Theatre /></Show></Show>
+          <Show when={picking()}><Picker /></Show>
           <Show when={details()} keyed>{(d) => <Sheet details={d} />}</Show>
         </Show>
       </Show>

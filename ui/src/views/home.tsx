@@ -14,6 +14,7 @@ const region = () => (navigator.language.split('-')[1] ?? '').toUpperCase()
 export const Home = () => {
   let rows!: HTMLDivElement
   let host: HTMLDivElement | undefined
+  let title: HTMLHeadingElement | undefined
   const [home] = createResource(revision, () => call<{ hero: Channel[]; rows: HomeRow[] }>('home', { region: region() }), { storage: steady })
   const [picked, setPicked] = createSignal<Channel | null>(null)
   const [turn, setTurn] = createSignal(0)
@@ -41,6 +42,12 @@ export const Home = () => {
   onMount(() => createEffect(on(home, (ready) => { if (ready && !focused() && !theatre()) focusFirst(rows) })))
   const unit = () => parseFloat(getComputedStyle(document.documentElement).fontSize)
   const near = (i: number) => Math.abs(i - top() / (37 * unit())) < 3.5
+  // A title that needs two lines gets smaller ones, to leave the header its space.
+  createEffect(on(() => subject() && headline(subject()!), () => {
+    if (!title) return
+    title.classList.remove('is-long')
+    title.classList.toggle('is-long', title.offsetHeight > 10 * unit())
+  }))
   const showing = () => preview.playing && modality() === 'keys' && preview.channel === subject()?.id
 
   return (
@@ -55,7 +62,7 @@ export const Home = () => {
           {(c) => (
             <div class="stage__text">
               <p class="stage__channel"><span>{c().number}</span>{c().title}</p>
-              <h1>{headline(c())}</h1>
+              <h1 ref={title}>{headline(c())}</h1>
               <Show when={c().now} fallback={<p class="meta">{c().next ? `Next: ${c().next!.title}, ${time(c().next!.start)}` : c().group}</p>}>
                 {(p) => (
                   <>

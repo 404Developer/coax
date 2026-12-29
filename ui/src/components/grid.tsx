@@ -3,7 +3,7 @@ import type { Channel } from '../engine/types'
 import { focus } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { modality, revision } from '../store'
-import { Card } from './card'
+import { Card, type Picking } from './card'
 import { Loop } from './brand'
 
 const PAGE = 60
@@ -18,6 +18,7 @@ export const Grid = (props: {
   load: (offset: number, limit: number) => Promise<{ total: number; items: Channel[] }>
   empty: JSX.Element
   onFocus?: (channel: Channel) => void
+  pick?: Picking
 }) => {
   let root!: HTMLDivElement
   const [total, setTotal] = createSignal<number | null>(null)
@@ -124,7 +125,7 @@ export const Grid = (props: {
                     {(index) => (
                       <div data-index={index} class="grid__cell">
                         <Show when={at(index)} fallback={<div class="card card--blank" data-f tabindex="-1"><div class="card__art" /></div>}>
-                          {(channel) => <Card channel={channel()} list={loaded} default={index === 0} onFocus={props.onFocus} />}
+                          {(channel) => <Card channel={channel()} list={loaded} default={index === 0} onFocus={props.onFocus} pick={props.pick} />}
                         </Show>
                       </div>
                     )}

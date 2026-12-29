@@ -1,7 +1,8 @@
 // Counts every stream Coax holds open, per source, so previews can never push an
 // account past its limit or starve the main player.
 
-export type Role = 'main' | 'preview'
+/** `tile` is a main channel that shares the screen with others. */
+export type Role = 'main' | 'tile' | 'preview'
 
 export interface SourceLimits {
   /** 0 means unlimited. */
@@ -32,6 +33,8 @@ export class ConnectionLedger {
     /** Providers notice a closed stream a moment late. */
     private settleMs = 400,
   ) {}
+
+  max(source: string) { return this.limits(source).max }
 
   open(source: string, role?: Role) {
     let count = 0

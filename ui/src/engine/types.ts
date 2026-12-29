@@ -88,6 +88,7 @@ export interface SourceState extends Source {
 
 export interface Prefs {
   previews: boolean
+  previewSound: boolean
   previewDelayMs: number
   clock: 'auto' | '12' | '24'
   hiddenGroups: string[]

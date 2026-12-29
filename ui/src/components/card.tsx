@@ -22,22 +22,27 @@ export function pressable(play: () => void, more: () => void) {
   }
 }
 
-export const Card = (props: { channel: Channel; list: () => Channel[]; onFocus?: (c: Channel) => void; default?: boolean; square?: boolean }) => {
+/** For choosing channels instead of playing them: a channel's place among the chosen, from 1, or 0. */
+export interface Picking { place: (c: Channel) => number; toggle: (c: Channel) => void }
+
+export const Card = (props: { channel: Channel; list: () => Channel[]; onFocus?: (c: Channel) => void; default?: boolean; pick?: Picking }) => {
   let host: HTMLDivElement | undefined
   const [over, setOver] = createSignal(false)
   const c = () => props.channel
   const hover = (e: PointerEvent) => {
     if (over() || e.pointerType !== 'mouse' || modality() !== 'pointer') return
     setOver(true)
-    wantPreview(c(), () => host, 'over')
+    if (!props.pick) wantPreview(c(), () => host, 'over')
   }
+  const place = () => props.pick?.place(c()) ?? 0
   const live = () => preview.channel === c().id && preview.playing && over()
   return (
     <button
-      type="button" class="card" classList={{ 'is-over': over(), 'is-live': live() }} data-f data-id={c().id}
+      type="button" class="card" classList={{ 'is-over': over(), 'is-live': live(), 'is-picked': place() > 0 }} data-f data-id={c().id}
       data-default={props.default ? '' : undefined}
       aria-label={`${c().title}${c().now ? `, ${c().now!.title}` : ''}`}
-      {...pressable(() => watch(c(), props.list()), () => setDetails({ channel: c() }))}
+      aria-pressed={props.pick ? place() > 0 : undefined}
+      {...pressable(() => (props.pick ? props.pick.toggle(c()) : watch(c(), props.list())), () => (props.pick ? props.pick.toggle(c()) : setDetails({ channel: c() })))}
       onFocus={() => props.onFocus?.(c())}
       onPointerEnter={hover} onPointerMove={hover}
       onPointerLeave={() => { if (over()) { setOver(false); dropPreview() } }}
@@ -45,6 +50,7 @@ export const Card = (props: { channel: Channel; list: () => Channel[]; onFocus?:
       <div class="card__art">
         <Art channel={c()} programme={c().now} />
         <div class="card__preview" ref={host} />
+        <Show when={place()}><b class="card__place">{place()}</b></Show>
         <Show when={c().favourite}><Icon name="heart" class="card__heart" /></Show>
         <Show when={c().now}>{(p) => <Meter value={progress(p(), clock())} class="card__meter" />}</Show>
       </div>

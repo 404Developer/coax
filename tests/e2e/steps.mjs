@@ -42,6 +42,12 @@ export const video = (page, selector) => page.eval(`(() => {
   return { time: v.currentTime, width: v.videoWidth, height: v.videoHeight, muted: v.muted, frames: q ? q.totalVideoFrames : 0, sound: v.webkitAudioDecodedByteCount || 0 }
 })()`)
 
+/** Every picture of a wall of channels, in order. */
+export const walls = (page) => (page.walls ? page.walls() : page.eval(`[].slice.call(document.querySelectorAll('.theatre .tile')).map((t) => {
+  const v = t.querySelector('video')
+  return v ? { time: v.currentTime, width: v.videoWidth, muted: v.muted || v.volume === 0 } : { time: 0, width: 0, muted: true }
+})`))
+
 /** Waits until decoded frames and the clock both advance, and returns the state. */
 export async function moving(page, selector, timeout = 20000) {
   if (page.moving) return page.moving(selector, timeout)

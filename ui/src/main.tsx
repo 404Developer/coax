@@ -8,11 +8,14 @@ import { start } from './store'
 
 /** Everything is sized in rem: 192 across a 1080p screen, scaled to fit. */
 function scale() {
-  const unit = Math.min(window.innerWidth / 192, window.innerHeight / 108)
+  // On the desktop the title bar takes some of the window.
+  const unit = Math.min(root.clientWidth / 192, root.clientHeight / 108)
   // Small windows scroll sooner than they become unreadable; TVs always fit.
   const least = __PLATFORM__ === 'desktop' || __PLATFORM__ === 'web' ? 5.5 : 0
   document.documentElement.style.fontSize = `${Math.max(least, unit).toFixed(3)}px`
 }
+const root = document.getElementById('app')!
+if (__PLATFORM__ === 'desktop') void import('./platform/titlebar').then(({ frame }) => { frame(); scale() })
 scale()
 window.addEventListener('resize', scale)
 document.body.classList.add(`on-${__PLATFORM__}`)
@@ -20,7 +23,6 @@ document.body.classList.add(`on-${__PLATFORM__}`)
 if (__PLATFORM__ === 'android') document.documentElement.classList.add('native')
 window.addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() })
 
-const root = document.getElementById('app')!
 const splash = document.getElementById('splash')
 let stop = render(() => <Starting />, root)
 

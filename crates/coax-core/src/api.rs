@@ -606,7 +606,9 @@ impl Core {
                 row
             })
             .collect();
-        Ok(json!({ "total": spots.len(), "rows": rows }))
+        // Where one channel sits in this list, for opening the guide on it.
+        let at = params.get("find").and_then(Value::as_str).and_then(|id| self.locate(id)).and_then(|(pid, _, channel)| spots.iter().position(|s| s.0 == pid && s.2 == channel));
+        Ok(json!({ "total": spots.len(), "rows": rows, "at": at }))
     }
 
     fn schedule(&self, params: &Value, now: u32) -> Reply {

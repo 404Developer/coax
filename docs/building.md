@@ -49,7 +49,7 @@ the same one.
 
 ```
 npm run webos:build      # apps/webos/build/app.coaxtv.player_*_all.ipk
-npx ares-install --device <name> apps/webos/build/app.coaxtv.player_0.1.0_all.ipk
+npx ares-install --device <name> apps/webos/build/app.coaxtv.player_*_all.ipk
 npx ares-launch --device <name> app.coaxtv.player
 ```
 
@@ -77,5 +77,6 @@ clear the installed app's data first**, so run them on an emulator or a TV witho
 
 ## Releasing
 
-Set the version in `package.json`, `Cargo.toml` and `apps/desktop/tauri.conf.json`, run
+Set the version in `package.json`, `Cargo.toml` and `apps/desktop/tauri.conf.json`, run `npm install`
+to update the lock file, run
 `npm run licenses` if dependencies changed, then build all three apps.

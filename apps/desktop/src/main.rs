@@ -86,10 +86,18 @@ fn main() {
         .setup(move |app| {
             let dir = data.map_or_else(|| app.path().app_local_data_dir(), Ok)?;
             let ffmpeg = app.path().resolve("ffmpeg/ffmpeg.exe", BaseDirectory::Resource)?;
-            let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
-            let host = Arc::new(Host::new(&dir, ffmpeg, listener.local_addr()?.port())?);
+            let (mut listeners, mut ports) = (Vec::new(), Vec::new());
+            for _ in 0..3 {
+                let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", 0)))?;
+                ports.push(listener.local_addr()?.port());
+                listeners.push(listener);
+            }
+            let host = Arc::new(Host::new(&dir, ffmpeg, ports)?);
             app.manage(host.clone());
-            tauri::async_runtime::spawn(async move { axum::serve(listener, proxy::router(host)).await });
+            for listener in listeners {
+                let router = proxy::router(host.clone());
+                tauri::async_runtime::spawn(async move { axum::serve(listener, router).await });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![ready, call, refresh, open_stream, cancel_open, close_stream])

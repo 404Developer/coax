@@ -9,7 +9,7 @@
 //   Xtream  http://127.0.0.1:8787  user "lane"  password "lane-pass-789"  (1 stream)
 //
 // Test controls: /stats, /reset, /control?provider=harbour&elsewhere=1 (streams
-// other devices are using), /harbour/<key>/playlist.m3u?extra=40000 (scale).
+// other devices are using, &limit=8 to allow more, &long for long titles), /harbour/<key>/playlist.m3u?extra=40000 (scale).
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -130,7 +130,8 @@ function guide(base, name) {
     // Starts 40 minutes into the first show, so something is always mid-way.
     let at = Math.floor(Date.now() / 1_800_000) * 1_800_000 - 30 * 60_000
     for (let i = 0; at < Date.now() + 3 * day; i++) {
-      const [title, desc, minutes, art] = c.shows[i % c.shows.length]
+      let [title, desc, minutes, art] = c.shows[i % c.shows.length]
+      if (providers[name].long) [title, desc] = [`${title} and the Extraordinary Voyage of the Lighthouse Keeper`, `${desc} ${desc} ${desc}`]
       const icon = art ? `<icon src="${base}/art/${art}.jpg"/>` : ''
       out.push(`<programme start="${stamp(at)}" stop="${stamp(at + minutes * 60_000)}" channel="${name}.${c.id}.uk"><title>${xml(title)}</title><desc>${xml(desc)}</desc><category>${xml(c.category)}</category>${icon}<episode-num system="xmltv_ns">0.${i % 12}.</episode-num></programme>`)
       at += minutes * 60_000
@@ -160,7 +161,10 @@ createServer((request, response) => {
     return send('text/plain', 'ok')
   }
   if (parts[0] === 'control') {
-    providers[url.searchParams.get('provider')].elsewhere = Number(url.searchParams.get('elsewhere') ?? 0)
+    const p = providers[url.searchParams.get('provider')]
+    p.elsewhere = Number(url.searchParams.get('elsewhere') ?? 0)
+    p.long = url.searchParams.has('long')
+    if (url.searchParams.has('limit')) p.limit = Number(url.searchParams.get('limit'))
     return send('text/plain', 'ok')
   }
   if (parts[0] === 'art') {

@@ -1,6 +1,6 @@
-import { For } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { time } from '../format'
-import { clock, go, view, type ViewName } from '../store'
+import { clock, go, openGuide, openPicker, player, view, type ViewName } from '../store'
 import { Icon, Mark, Wordmark } from './brand'
 
 const TABS: [ViewName, string][] = [['home', 'Home'], ['guide', 'TV Guide'], ['channels', 'Channels'], ['saved', 'Saved'], ['search', 'Search']]
@@ -11,11 +11,16 @@ export const Header = () => (
     <nav class="pills" data-nav="row" aria-label="Main">
       <For each={TABS}>
         {([id, label]) => (
-          <button type="button" class="pill" classList={{ 'is-active': view() === id }} data-f data-tab={id} aria-current={view() === id ? 'page' : undefined} onClick={() => go(id)}>
+          <button type="button" class="pill" classList={{ 'is-active': view() === id }} data-f data-tab={id} aria-current={view() === id ? 'page' : undefined} onClick={() => (id === 'guide' && view() !== 'guide' ? openGuide() : go(id))}>
             <span class="pill__dot" />{label}
           </button>
         )}
       </For>
+      <Show when={player.capacity > 1}>
+        <button type="button" class="pill pill--icon" data-f aria-label="Multiview" title="Multiview: watch several channels at once" onClick={() => openPicker()}>
+          <Icon name="multi" />
+        </button>
+      </Show>
       <button type="button" class="pill pill--icon" classList={{ 'is-active': view() === 'settings' }} data-f data-tab="settings" aria-label="Settings" title="Settings" onClick={() => go('settings')}>
         <Icon name="settings" />
       </button>

@@ -26,7 +26,7 @@ pub struct Host {
     /// For streams: every connection is its own, and closes when dropped.
     pub live: Client,
     pub ffmpeg: Ffmpeg,
-    pub port: u16,
+    pub ports: Vec<u16>,
     pub key: String,
     pub streams: Mutex<HashMap<String, Stream>>,
     /// Connections open per source: the last line of defence for its limit.
@@ -67,7 +67,7 @@ impl Drop for Slot {
 }
 
 impl Host {
-    pub fn new(dir: &Path, ffmpeg: PathBuf, port: u16) -> std::io::Result<Self> {
+    pub fn new(dir: &Path, ffmpeg: PathBuf, ports: Vec<u16>) -> std::io::Result<Self> {
         let client = || Client::builder().connect_timeout(Duration::from_secs(12)).read_timeout(Duration::from_secs(30));
         let vault = Vault::open(dir.to_path_buf())?;
         let log = dir.join("coax.log");
@@ -80,7 +80,7 @@ impl Host {
             downloads: client().build().map_err(std::io::Error::other)?,
             live: client().http1_only().pool_max_idle_per_host(0).build().map_err(std::io::Error::other)?,
             ffmpeg: Ffmpeg::new(ffmpeg),
-            port,
+            ports,
             key: token(),
             streams: Mutex::default(),
             slots: Mutex::default(),

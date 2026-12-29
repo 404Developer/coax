@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { sleep, until } from './cdp.mjs'
-import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, openChannel, openSearch, pointAt, press, text, video } from './steps.mjs'
+import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, openChannel, openSearch, pointAt, press, text, video, walls } from './steps.mjs'
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
 
@@ -92,7 +92,7 @@ export const scenarios = {
     await until('a preview', async () => (await mock.stats()).open === 1)
     assert.ok(Date.now() - started > 500, 'the preview waits before it connects')
     const shown = await moving(page, '.stage__video')
-    if ('muted' in shown) assert.equal(shown.muted, true, 'previews are silent')
+    if ('muted' in shown) assert.equal(shown.muted, false, 'previews are heard')
     note(`preview: ${JSON.stringify(shown)}, ${Date.now() - started} ms after focus`)
     // Moving on closes the old preview; passing quickly opens nothing.
     const before = (await mock.stats()).total
@@ -116,6 +116,7 @@ export const scenarios = {
       return note('one decoder: previews stop while a channel plays')
     }
     await until('main and preview together', async () => (await mock.stats()).open === 2)
+    if (page.moving === undefined) assert.equal((await moving(page, '.stage__video')).muted, true, 'one thing is heard at a time')
     for (const key of ['ArrowLeft', 'ArrowDown', 'ArrowUp', 'ArrowUp', 'ArrowDown']) { await page.key(key); await sleep(400) }
     await sleep(1500)
     const end = await mock.stats()
@@ -147,6 +148,181 @@ export const scenarios = {
     await pointAt(page, '.row .card', 0)
     await sleep(2500)
     assert.equal((await mock.stats()).total, total, 'previews off means no connections')
+  },
+
+  async 'long titles stay below the header'({ page, mock, shot, kind }) {
+    await firstRun(page)
+    await mock.control('control?provider=harbour&long=1')
+    await addHarbour(page, mock)
+    const gap = () => page.eval(`document.querySelector('.stage__text').getBoundingClientRect().top - document.querySelector('.pills').getBoundingClientRect().bottom`)
+    for (const way of ['mouse', 'keys']) {
+      if (way === 'keys') { await page.key('ArrowUp'); await page.key('ArrowDown') }
+      else if (kind === 'android') continue
+      else { await page.mouse('mouseMoved', 900, 300); await page.mouse('mouseMoved', 960, 340) }
+      await sleep(400)
+      assert.equal(await page.eval('document.body.dataset.modality'), way === 'keys' ? 'keys' : 'pointer')
+      assert.match(await text(page, '.stage h1'), /Lighthouse Keeper/)
+      assert.ok(await gap() > 0, `with ${way}, the channel name is under the header`)
+      await shot(way)
+    }
+  },
+
+  async 'back to the guide from the player'({ page, mock, shot }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    // The way back is there when a channel fails, and what is behind stays out of reach.
+    await openChannel(page, 'Check: missing channel')
+    await until('the problem', () => has(page, '.problem'), 20000)
+    await sleep(200)
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowUp']) {
+      await page.key(key)
+      assert.ok(await page.eval(`!!document.activeElement.closest('.problem')`), 'focus stays on the message')
+    }
+    await press(page, 'TV guide', '.problem')
+    await until('the unlisted channel', async () => /missing channel/.test(await text(page, '.guide__details .meta')))
+    assert.equal(await has(page, '.dock'), false, 'nothing is left in the corner')
+    if (page.codecs === false) return
+    await openChannel(page, 'Northline Extra')
+    // One press up from the controls, and labelled in words.
+    await page.key('ArrowUp')
+    await until('the guide button', async () => (await focusedName(page)) === 'TV guide')
+    assert.ok(await page.eval(`document.activeElement.innerText.trim() === 'TV guide'`), 'the button says what it does')
+    await shot('player')
+    await page.key('Enter')
+    await until('the guide', () => has(page, '.guide'))
+    await until('the channel being watched', async () => /Northline Extra/.test(await text(page, '.guide__details .meta')))
+    assert.ok(await has(page, '.dock'), 'the channel carries on in the corner')
+    await shot('guide')
+  },
+
+  async 'several channels at once'({ page, mock, shot, note, decoders, kind }) {
+    if (page.codecs === false) return note('needs video codecs')
+    await firstRun(page)
+    if (decoders === 1) {
+      await addHarbour(page, mock)
+      assert.equal(await has(page, '.header [aria-label="Multiview"]'), false)
+      return note('one decoder: multiview is not offered')
+    }
+    await addHarbour(page, mock)
+    const pick = (name) => until(`${name} in the picker`, () => page.eval(`(() => {
+      const card = [].slice.call(document.querySelectorAll('.picker .card')).find((c) => (c.getAttribute('aria-label') || '').indexOf(${JSON.stringify(name)}) === 0)
+      if (card) card.focus()
+      return !!card
+    })()`)).then(() => page.key('Enter'))
+    const chosen = () => count(page, '.chip')
+    // The source's own limit holds, and says so.
+    await press(page, 'Multiview', '.header')
+    await pick('Meridian One'); await pick('Harbour News'); await pick('Cinema Lane')
+    await until('two chosen', async () => (await chosen()) === 2)
+    assert.match(await text(page, '.toast'), /(Harbour TV allows 2 streams|This device can show 2 channels) at once/)
+    await press(page, 'Cancel', '.picker')
+    assert.equal((await mock.stats()).open, 0, 'choosing opens nothing')
+    // With a bigger plan, as many as the device can show.
+    await mock.control('control?provider=harbour&limit=8')
+    await press(page, 'Settings', '.header'); await press(page, 'Sources', '.side')
+    await press(page, 'Edit'); await press(page, '8', '[aria-label="Streams allowed at once"]'); await press(page, 'Save changes')
+    await sleep(500)
+    const names = ['Meridian One', 'Harbour News', 'Cinema Lane', 'Northline Sport', 'Little Acorns', 'Retro Reel', 'Northline Extra', 'Tideway 24']
+    await press(page, 'Multiview', '.header')
+    const most = Number(/up to (\d)/.exec(await text(page, '.picker__title'))[1])
+    note(`${most} channels at once`)
+    for (const name of names.slice(0, most)) await pick(name)
+    await until('all chosen', async () => (await chosen()) === most)
+    await shot('picker')
+    await press(page, `Watch ${most} together`, '.picker')
+    await until('every tile', async () => (await count(page, '.theatre .tile')) === most)
+    const all = () => walls(page)
+    await until('every channel to play', async () => { const v = await all(); return v.length === most && v.every((x) => x.width > 0 && x.time > 1) }, 60000)
+    const before = await all()
+    await sleep(4000)
+    const after = await all()
+    after.forEach((v, i) => assert.ok(v.time > before[i].time + 2, `channel ${i + 1} keeps playing (${before[i].time} to ${v.time})`))
+    if (page.walls) for (let i = 1; i <= most; i++) await moving(page, `.theatre .tile:nth-child(${i})`)
+    const heard = async () => (await all()).map((v, i) => (v.muted ? 0 : i + 1)).filter(Boolean)
+    assert.deepEqual(await heard(), [1], 'only the first is heard')
+    const ring = () => page.eval(`[].slice.call(document.querySelectorAll('.theatre .tile')).findIndex((t) => t.classList.contains('is-front')) + 1`)
+    assert.equal(await ring(), 1)
+    await shot('wall')
+    // The ring moves, and the sound goes with it.
+    await page.key('ArrowRight')
+    assert.equal(await ring(), 2)
+    await until('sound to follow', async () => (await heard()).join() === '2')
+    await sleep(400)
+    await shot('controls')
+    if (kind !== 'android') {
+      const at = await page.eval(`(() => { const b = document.querySelectorAll('.theatre .tile')[0].getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2] })()`)
+      await page.click(...at)
+      await until('sound to follow a click', async () => (await heard()).join() === '1')
+      assert.equal(await ring(), 1)
+      await page.key('ArrowRight')
+    }
+    // OK enlarges it without reconnecting; Back brings the others back.
+    const { total } = await mock.stats()
+    await page.key('Enter')
+    await until('one large picture', () => page.eval(`(() => { const b = document.querySelector('.theatre .tile.is-front').getBoundingClientRect(); return b.width > innerWidth * 0.9 && !!document.querySelector('.osd') })()`))
+    await sleep(800)
+    await shot('enlarged')
+    await page.key('Escape')
+    await until('all of them again', () => has(page, '.wall--many'))
+    assert.equal((await mock.stats()).total, total, 'nothing had to reconnect')
+    // Browsing keeps them all in the corner.
+    await page.key('ArrowDown'); await page.key('ArrowDown'); await page.key('ArrowDown')
+    await press(page, 'TV guide', '.wallbar')
+    await until('the corner', async () => (await count(page, '.dock .tile')) === most)
+    await shot('corner')
+    await page.eval(`document.querySelector('.dock__video').click()`)
+    await until('the wall again', () => has(page, '.wallbar'))
+    await press(page, 'Remove', '.wallbar')
+    await until('one fewer', async () => (await mock.stats()).open === most - 1)
+    assert.equal((await heard()).length, 1, 'another channel takes over the sound')
+    const end = await mock.stats()
+    assert.equal(end.rejected, 0)
+    assert.equal(end.peak, most, 'one connection for each channel')
+    await page.key('Escape'); await page.key('Escape')
+    await until('the corner after Back', () => has(page, '.dock'))
+    await page.eval(`(() => { const b = [].slice.call(document.querySelectorAll('.dock button')).find((x) => x.innerText.trim() === 'Stop'); if (b) b.click() })()`)
+    if (await has(page, '.dock')) { await page.key('Escape'); await page.key('Escape') }
+    await until('everything to close', async () => (await mock.stats()).open === 0, 8000)
+  },
+
+  async 'the window has its own title bar'({ page, mock, shot, note, kind }) {
+    if (kind !== 'windows') return note('only a desktop window has one')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    // The window's real size, not the fixed one other tests use.
+    await page.send('Emulation.clearDeviceMetricsOverride')
+    await sleep(500)
+    const box = (selector) => page.eval(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height, width: b.width } })()`)
+    const [bar, app] = [await box('#bar'), await box('#app')]
+    assert.equal(bar.height, 36)
+    assert.equal(app.top, bar.bottom, 'the page starts below the bar')
+    const inner = await page.eval('[innerWidth, innerHeight, outerWidth, outerHeight]')
+    assert.ok(inner[3] - inner[1] < 20, `no system title bar as well: ${inner}`)
+    // What a mouse would find there, not just what the page contains.
+    for (const [label, fromRight] of [['Close', 23], ['Maximise', 69], ['Minimise', 115]]) {
+      const found = await page.eval(`(() => { const el = document.elementFromPoint(innerWidth - ${fromRight}, 18); const b = el && el.closest('button'); const g = b && b.querySelector('svg').getBoundingClientRect(); return b && [b.getAttribute('aria-label'), b.offsetWidth, b.offsetHeight, g.width] })()`)
+      assert.deepEqual(found, [label, 46, 36, 10])
+    }
+    assert.ok(await page.eval(`document.elementFromPoint(innerWidth / 2, 18).hasAttribute('data-tauri-drag-region')`), 'the rest of the bar moves the window')
+    await shot('window')
+    const width = inner[0]
+    await press(page, 'Maximise', '#bar')
+    await until('the window to grow', () => page.eval(`innerWidth > ${width}`))
+    assert.equal(await page.eval(`!!document.activeElement.closest('#bar')`), false, 'the bar never takes the focus')
+    await shot('maximised')
+    await press(page, 'Restore', '#bar')
+    await until('the old size', () => page.eval(`innerWidth === ${width}`))
+    await openChannel(page, 'Harbour News')
+    await moving(page, '.theatre')
+    assert.match(await text(page, '#bar'), /Harbour News/)
+    await page.key('f')
+    await until('full screen', () => page.eval(`document.documentElement.classList.contains('is-full')`))
+    await sleep(500)
+    assert.equal((await box('#bar')).height, 0)
+    assert.equal((await box('.theatre')).height, await page.eval('innerHeight'), 'video has the whole screen')
+    await shot('full-screen')
+    await page.key('f')
+    await until('the bar again', async () => (await box('#bar')).height === 36)
   },
 
   async 'formats'({ page, mock, note, kind }) {

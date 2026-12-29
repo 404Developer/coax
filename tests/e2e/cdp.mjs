@@ -40,7 +40,7 @@ export async function attach(port, match = () => true) {
       logs.push(`${message.params.type}: ${message.params.args.map((a) => a.value ?? a.description).join(' ')}`)
     } else if (message.method === 'Runtime.exceptionThrown') {
       const d = message.params.exceptionDetails
-      logs.push(`exception: ${d.exception?.description ?? d.text}`)
+      logs.push(`exception: ${d.exception?.description ?? `${d.text} ${d.exception?.value ?? d.exception?.className ?? ''} at ${d.url ?? ''}:${d.lineNumber}:${d.columnNumber}`}`)
     }
   }
   const send = (method, params = {}) => new Promise((ok, fail) => {

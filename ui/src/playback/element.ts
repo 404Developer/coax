@@ -67,7 +67,7 @@ export abstract class ElementMedia implements Media {
     }
     if (!this.started) return
     // Moving a playing element between hosts can pause it.
-    if (paused && this.wantsPlay) void this.video.play().catch(() => {})
+    if (paused && this.wantsPlay) this.run()
     const { start, end } = this.span()
     if (++this.ticks < 12 && this.wantsPlay) this.headStart = Math.max(this.headStart, end - currentTime)
     this.events.state({
@@ -84,10 +84,10 @@ export abstract class ElementMedia implements Media {
   }
 
   attach(host: HTMLElement, layout: Layout) {
-    this.video.classList.toggle('media--cover', layout === 'cover')
+    this.video.classList.toggle('media--cover', layout === 'cover' || layout === 'tile')
     // Same-task moves keep playback going.
     if (this.video.parentElement !== host) host.appendChild(this.video)
-    if (this.wantsPlay) void this.video.play().catch(() => {})
+    if (this.wantsPlay) this.run()
   }
 
   sound(volume: number, muted: boolean) {
@@ -95,9 +95,26 @@ export abstract class ElementMedia implements Media {
     this.video.muted = muted
   }
 
+  /** Some engines only allow sound once the viewer has pressed something: play silently until then. */
+  protected run() {
+    const { video } = this
+    video.play().catch((error: DOMException) => {
+      if (error.name !== 'NotAllowedError' || video.muted || this.closed) return
+      video.muted = true
+      void video.play().catch(() => {})
+      const events = ['keydown', 'pointerdown']
+      const heard = () => {
+        events.forEach((name) => window.removeEventListener(name, heard))
+        // Volume is 0 for whatever should stay silent.
+        if (!this.closed && video.volume > 0) video.muted = false
+      }
+      events.forEach((name) => window.addEventListener(name, heard))
+    })
+  }
+
   play() {
     this.wantsPlay = true
-    void this.video.play().catch(() => {})
+    this.run()
   }
 
   pause() {
