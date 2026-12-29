@@ -9,7 +9,7 @@
 //   Xtream  http://127.0.0.1:8787  user "lane"  password "lane-pass-789"  (1 stream)
 //
 // Test controls: /stats, /reset, /control?provider=harbour&elsewhere=1 (streams
-// other devices are using, &limit=8 to allow more, &long for long titles), /harbour/<key>/playlist.m3u?extra=40000 (scale).
+// other devices are using, &limit=8 to allow more, &ends=3 for a plan that ends in 3 days, &long for long titles), /harbour/<key>/playlist.m3u?extra=40000 (scale).
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -165,6 +165,7 @@ createServer((request, response) => {
     p.elsewhere = Number(url.searchParams.get('elsewhere') ?? 0)
     p.long = url.searchParams.has('long')
     if (url.searchParams.has('limit')) p.limit = Number(url.searchParams.get('limit'))
+    if (url.searchParams.has('ends')) p.ends = Number(url.searchParams.get('ends'))
     return send('text/plain', 'ok')
   }
   if (parts[0] === 'art') {
@@ -184,6 +185,17 @@ createServer((request, response) => {
   if (parts[0] === 'get.php' || parts[0] === 'xmltv.php') {
     if (url.searchParams.get('username') !== 'lane' || url.searchParams.get('password') !== PASS) return deny(401, 'Bad login')
     return parts[0] === 'get.php' ? send('audio/x-mpegurl', playlist(base, 'lane', 'lane', PASS)) : send('application/xml', guide(base, 'lane'))
+  }
+  // Both logins are known here, as on a real panel, however the playlist was fetched.
+  if (parts[0] === 'player_api.php') {
+    const [user, pass] = [url.searchParams.get('username'), url.searchParams.get('password')]
+    const p = pass === { lane: PASS, harbour: KEY }[user] && providers[user]
+    if (!p) return send('application/json', JSON.stringify({ user_info: { auth: 0 } }))
+    const ends = Math.floor(Date.now() / 1000) + (p.ends ?? 90) * 86_400
+    return send('application/json', JSON.stringify({
+      user_info: { username: user, password: pass, auth: 1, status: ends > Date.now() / 1000 ? 'Active' : 'Expired', exp_date: String(ends), is_trial: '0', active_cons: String(p.open.size + p.elsewhere), max_connections: String(p.limit) },
+      server_info: { url: '127.0.0.1', port: String(port), timezone: 'UTC' },
+    }))
   }
   if (parts[0] === 'hls') {
     const channel = channels.find((c) => c.id === Number(parts[3]))

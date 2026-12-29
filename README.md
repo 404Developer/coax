@@ -72,12 +72,14 @@ Developer Mode runs out after a while and removes such apps. Extend it in the De
 Choose **M3U playlist** and paste the playlist link and, if you have one, the guide (EPG) link. Or
 choose **Xtream login** for a server address, username and password.
 
-Set **Streams allowed at once** to what your plan allows. Coax starts at 1, which plays channels but
-leaves no room for a preview beside them. Under **More options** you can keep streams free for other
+Leave **Streams allowed at once** on **Automatic** and Coax asks your provider what your plan allows. If
+it doesn't say, Coax keeps to 1, which plays channels but leaves no room for a preview beside them, so
+choose the number yourself. Under **More options** you can keep streams free for other
 devices, change refresh times, correct guide times and pick a stream format.
 
-For example, if your provider's page shows a playlist link, a guide link and a maximum of two
-connections, paste both links and set the limit to 2.
+**Settings > Sources** shows when your plan ends, if your provider says. That works for Xtream logins and
+for most M3U links, because the link or the channels in it usually hold the same login. A plain playlist
+file has no end date to show.
 
 Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
 logs and error messages. [How that works](docs/architecture.md#private-links).

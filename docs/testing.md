@@ -1,8 +1,8 @@
 # What was tested
 
 Version 0.3.1, 29 December 2026, on one Windows 11 PC, and the Mac app on one
-M3 Pro with macOS 27.2. The builds tested were still numbered 0.4.0; only the
-number has changed since. **No physical TV has been tested properly yet.** The LG
+M3 Pro with macOS 27.2. The Mac app and the updates were tested while the
+number was still 0.4.0. **No physical TV has been tested properly yet.** The LG
 app has played with sound on one.
 
 | | Tested on | Not tested |
@@ -17,10 +17,11 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 53 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+- **Core, 62 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data,
-  pairing with right, wrong and tampered codes.
-- **Playback, remote, Back, pairing and version numbers, 54 tests:** connection limits, previews and their sound, reconnecting, fallback
+  pairing with right, wrong and tampered codes, finding the login in playlist and channel links, and
+  reading a provider's account page.
+- **Playback, remote, Back, pairing, plan dates and version numbers, 58 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
   remotes whose held keys look like new presses.
@@ -47,6 +48,7 @@ extra ones as real services do.
 | Missing channel, and a stream that drops and reconnects | Pass | Pass | Pass | Needs video |
 | Other devices using the account's streams | Pass | Pass | Pass | Needs video |
 | A second provider added in Settings, restart, edit, remove; no private links in the app's files | Pass | Pass | Pass | Pass |
+| What a provider says about the plan: end date, a limit that follows the plan or stays as chosen, a plan that has ended. From an Xtream login and from the channel links of a playlist | Pass | Pass | Pass | Pass |
 | Search, details, saving, channel keys, number keys | Pass | Pass | Pass | Pass |
 | Coming back to the same channel after watching, saving or a data update, including far down a long list | Pass | Pass | Pass | Pass |
 | A mistyped guide link is explained, and correcting it works | Pass | Pass | Pass | Pass |
@@ -55,8 +57,8 @@ extra ones as real services do.
 | 100,015 channels | Pass, loads in 0.4 s | Pass, 3 to 6 s | Pass, 0.7 s | Pass |
 | Leaving the app gives its stream back; returning resumes | Not a TV | Pass | Pass, simulated | Needs video |
 
-The Mac app passes the same 20 scenarios, with 8 channels at once and 100,015 channels loaded in 0.3 s. Three
-differ there: the title bar is only checked for its layout and the place of the system's buttons, the
+The Mac app passes the same scenarios, with 8 channels at once and 100,015 channels loaded in 0.3 s. The one
+about the plan is newer and hasn't run there yet. Three differ there: the title bar is only checked for its layout and the place of the system's buttons, the
 mouse's Back button is a page event, and sound means that an unmuted track was accepted, since Safari's
 engine doesn't count decoded sound. Dolby Digital and HEVC play without converting.
 

@@ -34,6 +34,23 @@ Every open stream is a lease in `ui/src/playback/ledger.ts`.
   minutes. A channel on screen tries once more, then explains.
 - Previews stop when you leave the channel, after three idle minutes, and when a TV app is put aside.
 
+## What the plan allows
+
+`crates/coax-core/src/account.rs` finds a source's account page and reads the end date and the number of
+streams from it. Playlists have no field for either, but most come from an Xtream panel, which answers
+at `player_api.php`. The login for it comes from, in this order:
+
+1. the Xtream login itself
+2. the playlist link: `get.php?username=…&password=…` or `/playlist/user/pass/…`
+3. the channel links in the playlist (`/user/pass/123`), if the first and last such link agree
+
+The page is asked at every refresh, beside loading the guide, and at least once a day, at the address the login already goes to.
+Only the state, end date, trial mark and number of streams are kept. An error or another kind of page
+changes nothing; a refused login clears what was known.
+
+A source on **Automatic** takes its limit from there. A number chosen by hand stays, also for sources
+saved before 0.3.1.
+
 ## Several channels at once
 
 - One thing is heard at a time. What falls silent is told first, so a TV's audio is free for the next.

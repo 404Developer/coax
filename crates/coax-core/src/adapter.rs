@@ -3,6 +3,7 @@
 //! [`SourceAdapter::fields`], so a new kind of source needs one `impl` and one
 //! line in [`all`], and no interface work.
 
+use crate::account;
 use crate::config::{Settings, StreamFormat};
 use serde::Serialize;
 
@@ -27,6 +28,10 @@ pub trait SourceAdapter: Sync {
     fn playlists(&self, settings: &Settings) -> Vec<String>;
     fn guides(&self, _settings: &Settings) -> Vec<String> {
         Vec::new()
+    }
+    /// Where the provider says when the plan ends, if the settings hold a login.
+    fn account(&self, _settings: &Settings) -> Option<String> {
+        None
     }
     /// Links to try for a channel, best first, honouring the preferred format.
     fn streams(&self, url: &str, format: StreamFormat) -> Vec<String> {
@@ -60,19 +65,7 @@ pub fn check_url(value: &str) -> Result<(), &'static str> {
 
 /// Account style live links (`/user/pass/123`) usually also exist as HLS.
 fn account_streams(url: &str, format: StreamFormat) -> Vec<String> {
-    let hls = || -> Option<String> {
-        let at = url.find("://")? + 3;
-        let slash = at + url[at..].find('/')?;
-        let parts: Vec<&str> = url[slash + 1..].split('/').collect();
-        let (user, pass, last) = match parts[..] {
-            ["live", user, pass, last] | [user, pass, last] => (user, pass, last),
-            _ => return None,
-        };
-        let id = last.strip_suffix(".ts").unwrap_or(last);
-        id.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| format!("{}/live/{user}/{pass}/{id}.m3u8", &url[..slash]))
-    };
+    let hls = || account::live(url).map(|(host, user, pass, id)| format!("{host}/live/{user}/{pass}/{id}.m3u8"));
     match (format, hls()) {
         (StreamFormat::Hls, Some(hls)) => vec![hls, url.to_string()],
         _ => vec![url.to_string()],
@@ -104,6 +97,9 @@ impl SourceAdapter for M3u {
     }
     fn playlists(&self, settings: &Settings) -> Vec<String> {
         settings.get("url").map(|u| u.trim().to_string()).into_iter().collect()
+    }
+    fn account(&self, settings: &Settings) -> Option<String> {
+        account::of_playlist(settings.get("url")?)
     }
 }
 
@@ -149,6 +145,9 @@ impl SourceAdapter for Xtream {
     fn guides(&self, settings: &Settings) -> Vec<String> {
         Self::link(settings, "xmltv.php", "")
     }
+    fn account(&self, settings: &Settings) -> Option<String> {
+        Self::link(settings, "player_api.php", "").pop()
+    }
 }
 
 fn encode(value: &str) -> String {
@@ -186,6 +185,7 @@ mod tests {
         x.validate(&s).unwrap();
         assert_eq!(x.playlists(&s), ["http://h:8080/get.php?username=a%20b&password=p%26q&type=m3u_plus&output=ts"]);
         assert_eq!(x.guides(&s), ["http://h:8080/xmltv.php?username=a%20b&password=p%26q"]);
+        assert_eq!(x.account(&s).unwrap(), "http://h:8080/player_api.php?username=a%20b&password=p%26q");
     }
 
     #[test]

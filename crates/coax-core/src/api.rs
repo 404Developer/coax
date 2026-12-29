@@ -1,6 +1,7 @@
 //! One JSON entry point, [`Core::call`], used unchanged by the Tauri commands
 //! and the WebAssembly build, so every app answers queries the same way.
 
+use crate::account::{self, Answer};
 use crate::adapter::{self, SourceAdapter};
 use crate::catalog::{Catalog, Channel};
 use crate::config::{Config, Prefs, Provider, Status};
@@ -77,6 +78,8 @@ pub struct StreamInfo {
 pub struct RefreshPlan {
     pub playlists: Vec<String>,
     pub guides: Vec<String>,
+    /// Where to ask about the account.
+    pub account: Option<String>,
     pub user_agent: String,
     pub shift_min: i32,
 }
@@ -179,6 +182,25 @@ impl Core {
         }
     }
 
+    /// Takes in what the provider answered about the account. `None` when there
+    /// was nowhere to ask. Anything but a real answer leaves what was known.
+    pub fn install_account(&mut self, id: &str, body: Option<&str>, at: u32) {
+        let Some(provider) = self.config.providers.iter_mut().find(|p| p.id == id) else { return };
+        let answer = body.and_then(account::read);
+        if let Some(Answer::Known(account)) = &answer {
+            if provider.auto_connections && account.streams > 0 {
+                provider.max_connections = account.streams;
+            }
+        }
+        let status = self.status(id);
+        status.account_at = at;
+        match answer {
+            Some(Answer::Known(account)) => status.account = Some(account),
+            Some(Answer::Refused) => status.account = None,
+            None => {}
+        }
+    }
+
     fn status(&mut self, provider: &str) -> &mut Status {
         self.dirty = true;
         self.config.status.entry(provider.to_string()).or_default()
@@ -207,6 +229,10 @@ impl Core {
         Ok(RefreshPlan {
             playlists: adapter.playlists(&provider.settings),
             guides,
+            account: adapter.account(&provider.settings).or_else(|| {
+                let channels = &self.catalog(id)?.channels;
+                account::of_channels(channels.iter().map(|c| &*c.url))
+            }),
             user_agent: provider.user_agent.clone(),
             shift_min: provider.epg_shift_min,
         })
@@ -423,6 +449,20 @@ impl Core {
             next.name = format!("Source {}", self.config.providers.len() + 1);
         }
         let playlist_changed = old.as_ref().is_none_or(|o| o.settings != next.settings || o.adapter != next.adapter);
+        if playlist_changed {
+            // Another login is another plan.
+            if let Some(status) = self.config.status.get_mut(&next.id) {
+                (status.account_at, status.account) = (0, None);
+            }
+        }
+        if next.auto_connections {
+            let plan = self.config.status.get(&next.id).and_then(|s| s.account.as_ref()).map_or(0, |a| a.streams);
+            if plan > 0 {
+                next.max_connections = plan;
+            } else if playlist_changed && old.is_some() {
+                next.max_connections = 1;
+            }
+        }
         let guide_changed = playlist_changed
             || old.as_ref().is_none_or(|o| {
                 o.epg_urls != next.epg_urls || o.epg_shift_min != next.epg_shift_min || o.use_playlist_epg != next.use_playlist_epg

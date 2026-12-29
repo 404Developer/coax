@@ -131,11 +131,13 @@ export async function installUpdate() {
 
 export async function refresh(id: string, what = { playlist: true, guide: true }) {
   if (work[id]) return
-  setWork(id, { id, stage: what.playlist ? 'playlist' : 'guide', count: 0, bytes: 0 })
+  setWork(id, { id, stage: what.playlist ? 'playlist' : what.guide ? 'guide' : 'account', count: 0, bytes: 0 })
   try {
     await platform.engine.refresh(id, what, (p) => {
-      setWork(id, p)
-      if (p.stage === 'playlist' && p.done) void reload()
+      // The plan is checked beside the guide, which is what takes the time.
+      if (p.stage !== 'account') setWork(id, p)
+      // New channels and the plan's stream limit count at once.
+      if (p.stage !== 'guide' && p.done) void reload()
     })
   } finally {
     setWork(id, null)
@@ -162,7 +164,10 @@ export async function refreshStale() {
     }
     // A source without any guide link would otherwise look stale forever.
     if (what.guide && !source.status.epgError && !hasGuide(source)) what.guide = false
-    if (what.playlist || what.guide) await refresh(source.id, what).catch(() => {})
+    // Every refresh asks about the plan too. This is for sources that refresh rarely.
+    const plan = due(source.status.accountAt, 1440, null, 'account') && now() - (tried.get(`${source.id}/account`) ?? 0) >= 15 * 60
+    if (plan) tried.set(`${source.id}/account`, now())
+    if (what.playlist || what.guide || plan) await refresh(source.id, what).catch(() => {})
   }
 }
 const tried = new Map<string, number>()

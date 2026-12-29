@@ -3,7 +3,7 @@ import type { Request } from './core.worker'
 import { now, StreamFailure, type Engine, type OpenedStream, type OpenOptions, type Progress } from './types'
 import { Vault } from './vault'
 
-interface Plan { playlists: string[]; guides: string[]; userAgent: string; shiftMin: number }
+interface Plan { playlists: string[]; guides: string[]; account: string | null; userAgent: string; shiftMin: number }
 interface StreamInfo { provider: string; channel: string; name: string; urls: string[]; userAgent: string | null; referer: string | null }
 
 /** How each TV platform reaches the network. */
@@ -17,6 +17,10 @@ export interface Net {
 const TV_GUIDE = { beforeMin: 90, afterMin: 24 * 60, descChars: 220 }
 /** Unprocessed chunks allowed in flight, so a slow TV isn't buried in data. */
 const IN_FLIGHT = 8
+/** How long a provider may take to answer about the account. */
+const ACCOUNT_WAIT = 15_000
+/** An account page is a few hundred bytes. More than this is something else. */
+const ACCOUNT_PAGE = 256 * 1024
 
 /** TV apps: the Rust core as WebAssembly in a worker, with encrypted IndexedDB. */
 export class WasmEngine implements Engine {
@@ -150,9 +154,15 @@ export class WasmEngine implements Engine {
         on({ id, stage: 'playlist', count: 0, bytes: 0, done: true })
       } catch (error) {
         await failed(false, error)
+        // A plan that has ended is a common reason.
+        await this.account(id)
+        await this.persist()
         throw error
       }
     }
+    // The channel links can hold the login, so this runs after loading them.
+    // A provider that takes its time over it doesn't hold up the guide.
+    const asked = this.account(id).then(() => on({ id, stage: 'account', count: 0, bytes: 0, done: true }))
     if (what.guide) {
       // A playlist can name its own guide, so plan again after loading it.
       const plan = await this.core<Plan>('host.plan', { id })
@@ -178,7 +188,24 @@ export class WasmEngine implements Engine {
       }
       on({ id, stage: 'guide', count: 0, bytes: 0, done: true })
     }
+    await asked
     await this.persist()
+  }
+
+  /**
+   * Asks when the plan ends and how many streams it allows. Not every provider
+   * says, and nothing depends on it, so problems stay out of sight.
+   */
+  private async account(id: string) {
+    try {
+      const { account, userAgent } = await this.core<Plan>('host.plan', { id })
+      let body: string | null = null
+      if (account) {
+        const late = new Promise<never>((_, fail) => setTimeout(() => fail(new Error('No answer in time')), ACCOUNT_WAIT))
+        body = await Promise.race([this.net.get(account, headersFor(userAgent)).then((r) => page(r, ACCOUNT_PAGE)), late])
+      }
+      await this.core('host.account', { id, body })
+    } catch { /* asked again later */ }
   }
 
   private failure(status: number, body: string, othersOpen: boolean, download = false) {
@@ -206,6 +233,22 @@ export class WasmEngine implements Engine {
   /** The player has let go already; give the source a moment to notice. */
   close() {
     return new Promise<void>((done) => setTimeout(done, 250))
+  }
+}
+
+/** The text of a small page, giving up on one that turns out to be large. */
+async function page(response: Response, most: number) {
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text + decoder.decode()
+    text += decoder.decode(value, { stream: true })
+    if (text.length > most) {
+      void reader.cancel()
+      return text
+    }
   }
 }
 

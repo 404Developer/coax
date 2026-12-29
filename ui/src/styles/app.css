@@ -347,6 +347,8 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .source__head h2 { font-size: 3.2rem; margin-right: 1.8rem; }
 .source__facts { margin-top: 1.2rem; }
 .source__facts small { display: block; color: var(--dim); font-size: 1.9rem; margin-top: .4rem; }
+.source__plan { display: block; margin-top: .4rem; }
+.source__plan.is-urgent { color: #ffb48a; font-weight: 500; }
 .source .form__error { margin-top: 1rem; }
 .source__pair { margin-top: 2.4rem; }
 .finding { display: flex; align-items: center; padding: 1rem 0; }

@@ -3,6 +3,7 @@
 //! Hosts (the Tauri app natively, the TV apps through WebAssembly) fetch bytes
 //! and feed them in; the same parsers, matcher and queries run on every target.
 
+pub mod account;
 pub mod adapter;
 pub mod api;
 pub mod catalog;

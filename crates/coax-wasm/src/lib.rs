@@ -79,6 +79,10 @@ pub unsafe extern "C" fn cx_call(ptr: *const u8, len: usize) -> *mut u8 {
                 core.refresh_failed(&text("id"), params["guide"] == true, &text("error"));
                 Ok(Value::Null)
             }
+            "host.account" => {
+                core.install_account(&text("id"), params["body"].as_str(), now);
+                Ok(Value::Null)
+            }
             "playlist.begin" => {
                 *playlist = Some(PlaylistParser::default());
                 Ok(Value::Null)

@@ -1,6 +1,7 @@
 //! User configuration: sources, preferences, favourites. Hosts persist it as one
 //! encrypted blob, because it holds private links.
 
+use crate::account::Account;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -29,6 +30,8 @@ pub struct Provider {
     pub epg_refresh_min: u32,
     /// Streams the account allows at once; 0 means unlimited.
     pub max_connections: u32,
+    /// Take `max_connections` from the provider's account page when it says.
+    pub auto_connections: bool,
     /// Connections previews must leave free for other devices.
     pub reserved_connections: u32,
     pub previews: bool,
@@ -51,6 +54,8 @@ impl Default for Provider {
             epg_refresh_min: 12 * 60,
             // Unknown accounts get the cautious default.
             max_connections: 1,
+            // Off for sources saved before this existed: their number was chosen.
+            auto_connections: false,
             reserved_connections: 0,
             previews: true,
             stream_format: StreamFormat::Auto,
@@ -101,6 +106,9 @@ pub struct Status {
     pub playlist_error: Option<String>,
     pub epg_at: u32,
     pub epg_error: Option<String>,
+    /// When the provider was last asked about the account.
+    pub account_at: u32,
+    pub account: Option<Account>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

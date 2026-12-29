@@ -1,4 +1,4 @@
-import type { Channel, Programme } from './engine/types'
+import type { Account, Channel, Programme } from './engine/types'
 import { state } from './store'
 
 let cached: { mode: string; time: Intl.DateTimeFormat } | null = null
@@ -41,6 +41,20 @@ export function ago(seconds: number, now: number) {
   if (minutes < 60) return `${minutes} min ago`
   const hours = Math.floor(minutes / 60)
   return hours < 48 ? `${hours} h ago` : `${Math.floor(hours / 24)} days ago`
+}
+
+/** What to say about a provider's plan, and whether it needs attention. */
+export function plan(account: Account, now: number): { text: string; urgent: boolean } {
+  const name = account.trial ? 'trial' : 'plan'
+  if (account.state === 'banned' || account.state === 'disabled') return { text: 'Your provider has turned this account off.', urgent: true }
+  if (!account.expires) return account.state === 'expired' ? { text: `Your ${name} has ended.`, urgent: true } : { text: `Your provider gives no end date for this ${name}.`, urgent: false }
+  const date = new Date(account.expires * 1000)
+  const on = date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
+  if (account.expires <= now || account.state === 'expired') return { text: account.expires <= now ? `Your ${name} ended on ${on}.` : `Your ${name} has ended.`, urgent: true }
+  const days = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date(now * 1000).setHours(0, 0, 0, 0)) / 86_400_000)
+  if (days === 0) return { text: `Your ${name} ends today at ${time(account.expires)}.`, urgent: true }
+  if (days === 1) return { text: `Your ${name} ends tomorrow at ${time(account.expires)}.`, urgent: true }
+  return { text: `Your ${name} runs until ${on}${days <= 14 ? `, ${days} days from now` : ''}.`, urgent: days <= 7 }
 }
 
 /** What a card calls the thing that's on. Channels without guide data still say something useful. */

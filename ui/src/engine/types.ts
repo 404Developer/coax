@@ -73,6 +73,8 @@ export interface Source {
   playlistRefreshMin: number
   epgRefreshMin: number
   maxConnections: number
+  /** Follow what the provider says the plan allows. */
+  autoConnections: boolean
   reservedConnections: number
   previews: boolean
   streamFormat: 'auto' | 'ts' | 'hls'
@@ -81,9 +83,20 @@ export interface Source {
   enabled: boolean
 }
 
+/** What the provider says about the plan behind a source. */
+export interface Account {
+  /** The provider's word, such as "active", "expired" or "banned". */
+  state: string
+  /** 0 when it names no end date. */
+  expires: number
+  trial: boolean
+  /** 0 when it doesn't say. */
+  streams: number
+}
+
 export interface SourceState extends Source {
   stats: { channels: number; groups: number; onDemand: number; programmes: number; linked: number; hasPlaylistEpg: boolean }
-  status: { playlistAt: number; playlistError: string | null; epgAt: number; epgError: string | null }
+  status: { playlistAt: number; playlistError: string | null; epgAt: number; epgError: string | null; accountAt: number; account: Account | null }
 }
 
 export interface Prefs {
@@ -115,7 +128,7 @@ export interface Filter {
 
 export interface Progress {
   id: string
-  stage: 'playlist' | 'guide'
+  stage: 'playlist' | 'guide' | 'account'
   /** Channels or programmes read so far. */
   count: number
   bytes: number

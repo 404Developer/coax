@@ -27,6 +27,8 @@ struct Progress<'a> {
 const BEFORE: u32 = 3 * 3600;
 const AFTER: u32 = 72 * 3600;
 const DESCRIPTION: usize = 400;
+/// An account page is a few hundred bytes. More than this is something else.
+const ACCOUNT_PAGE: usize = 256 * 1024;
 
 fn now() -> u32 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32)
@@ -94,14 +96,21 @@ pub async fn run(app: AppHandle, host: Arc<Host>, id: String, playlist: bool, gu
         if playlist {
             if let Err(error) = channels(&app, &host, &id).await {
                 lock(&host.core).refresh_failed(&id, false, &error);
+                // A plan that has ended is a common reason.
+                account(&app, &host, &id).await;
                 host.persist();
                 return Err(error);
             }
         }
-        if guide {
-            listings(&app, &host, &id).await?;
-        }
-        Ok(())
+        // The channel links can hold the login, so this runs after loading them.
+        // A provider that takes its time over it doesn't hold up the guide.
+        let listings = async {
+            match guide {
+                true => listings(&app, &host, &id).await,
+                false => Ok(()),
+            }
+        };
+        tokio::join!(account(&app, &host, &id), listings).1
     }
     .await;
     lock(&host.refreshing).remove(&id);
@@ -157,6 +166,33 @@ async fn channels(app: &AppHandle, host: &Arc<Host>, id: &str) -> Result<(), Str
     .map_err(|_| "The playlist couldn't be read.".to_string())?;
     report.send(0, true);
     Ok(())
+}
+
+/// Asks when the plan ends and how many streams it allows. Not every provider
+/// says, and nothing depends on it, so problems only reach the log.
+async fn account(app: &AppHandle, host: &Arc<Host>, id: &str) {
+    let Ok(plan) = lock(&host.core).refresh_plan(id) else { return };
+    let mut body = None;
+    if let Some(url) = &plan.account {
+        let ask = async {
+            let mut response = host.downloads.get(url).headers(headers(Some(&plan.user_agent), None)).send().await?;
+            let mut page = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                page.extend_from_slice(&chunk);
+                if page.len() > ACCOUNT_PAGE {
+                    break;
+                }
+            }
+            Ok::<_, reqwest::Error>(page)
+        };
+        match tokio::time::timeout(Duration::from_secs(15), ask).await {
+            Ok(Ok(page)) => body = Some(String::from_utf8_lossy(&page).into_owned()),
+            Ok(Err(error)) => return host.log(&format!("account not checked: {}", explain(error))),
+            Err(_) => return host.log("account not checked: no answer in time"),
+        }
+    }
+    lock(&host.core).install_account(id, body.as_deref(), now());
+    Reporter::new(app, id, "account").send(0, true);
 }
 
 async fn listings(app: &AppHandle, host: &Arc<Host>, id: &str) -> Result<(), String> {

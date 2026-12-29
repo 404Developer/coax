@@ -2,7 +2,7 @@ import { createEffect, createResource, createSignal, For, on, onCleanup, onMount
 import { Button, Mark } from '../components/brand'
 import { Choice, Toggle } from '../components/form'
 import type { Category, SourceState } from '../engine/types'
-import { ago, count } from '../format'
+import { ago, count, plan } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { mac } from '../platform/mac'
@@ -67,11 +67,12 @@ const Sources = () => {
                 <Show when={work[s.id]} fallback={
                   <p class="source__facts">
                     {count(s.stats.channels)} channels in {count(s.stats.groups)} categories. {s.stats.programmes ? `Guide covers ${count(s.stats.linked)} of them.` : 'No guide data.'}
-                    {' '}{s.maxConnections ? `${s.maxConnections} ${s.maxConnections === 1 ? 'stream' : 'streams'} at once.` : 'No stream limit.'}
+                    {' '}{s.maxConnections ? `${s.maxConnections} ${s.maxConnections === 1 ? 'stream' : 'streams'} at once` : 'No stream limit'}{s.status.account?.streams && s.status.account.streams !== s.maxConnections ? ` (your plan allows ${s.status.account.streams}).` : '.'}
+                    <Show when={s.status.account}>{(a) => <span class="source__plan" classList={{ 'is-urgent': plan(a(), clock()).urgent }}>{plan(a(), clock()).text}</span>}</Show>
                     <small>Channels updated {ago(s.status.playlistAt, clock())}, guide {ago(s.status.epgAt, clock())}.{s.stats.onDemand ? ` ${count(s.stats.onDemand)} on-demand titles left out.` : ''}</small>
                   </p>
                 }>
-                  {(p) => <p class="source__facts source__facts--busy">{p().stage === 'playlist' ? 'Loading channels' : 'Loading the guide'}{p().count ? `: ${count(p().count)}` : ''}<i class="bar" /></p>}
+                  {(p) => <p class="source__facts source__facts--busy">{p().stage === 'playlist' ? 'Loading channels' : p().stage === 'guide' ? 'Loading the guide' : 'Checking your plan'}{p().count ? `: ${count(p().count)}` : ''}<i class="bar" /></p>}
                 </Show>
                 <Show when={s.status.playlistError}><p class="form__error">Channels: {s.status.playlistError}{s.stats.channels ? ' The last good list is still in use.' : ''}</p></Show>
                 <Show when={s.status.epgError}><p class="form__error">Guide: {s.status.epgError}</p></Show>

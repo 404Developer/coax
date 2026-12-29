@@ -78,8 +78,11 @@ export const scenarios = {
     assert.equal(await focusedName(page), 'Edit Playlist link', 'Back ended editing and nothing else')
     assert.deepEqual([await value('Name'), await value('Playlist link')], ['Den', 'http://example.com/list.m3u'])
     // Going down into the limits lands on the current one.
+    const current = () => page.eval(`document.activeElement.innerText + document.activeElement.getAttribute('aria-checked')`)
     await page.key('ArrowDown'); await page.key('ArrowDown')
-    assert.equal(await page.eval(`document.activeElement.innerText + document.activeElement.getAttribute('aria-checked')`), '1true')
+    assert.equal(await current(), 'Automatictrue')
+    await keys(page, ['ArrowRight', 'ArrowRight', 'Enter', 'ArrowUp', 'ArrowDown'])
+    assert.equal(await current(), '2true')
   },
 
   async 'previews follow the remote and respect the limit'({ page, mock, note, decoders }) {
@@ -88,13 +91,16 @@ export const scenarios = {
     await addHarbour(page, mock)
     await page.key('ArrowUp')
     await until('quiet', async () => (await mock.stats()).open === 0)
+    // Timed by the page: sending a key to a TV can take longer than the wait itself.
+    await page.eval(`void addEventListener('keydown', () => { window.pressedAt = performance.now() }, { capture: true, once: true })`)
     await page.key('ArrowDown')
     const started = Date.now()
     await until('a preview', async () => (await mock.stats()).open === 1)
-    assert.ok(Date.now() - started > 500, 'the preview waits before it connects')
+    const waited = await page.eval('performance.now() - window.pressedAt')
+    assert.ok(waited > 500, `the preview waits before it connects, not ${waited} ms`)
     const shown = await moving(page, '.stage__video')
     if ('muted' in shown) assert.equal(shown.muted, false, 'previews are heard')
-    note(`preview: ${JSON.stringify(shown)}, ${Date.now() - started} ms after focus`)
+    note(`preview: connected ${Math.round(waited)} ms after the key; ${JSON.stringify(shown)}, ${Date.now() - started} ms after focus`)
     // Moving on closes the old preview; passing quickly opens nothing.
     const before = (await mock.stats()).total
     await keys(page, ['ArrowDown', 'ArrowRight', 'ArrowLeft', 'ArrowDown'])
@@ -520,6 +526,44 @@ export const scenarios = {
     await press(page, 'Refresh now', '.source')
     await until('the kept source to still work after an edit', async () => /15 channels/.test(await text(page, '.source')) && !(await has(page, '.bar')), 15000)
     assert.equal(await has(page, '.form__error'), false)
+  },
+
+  async 'what a provider says about the plan'({ page, mock, shot }) {
+    await mock.control('control?provider=lane&limit=3&ends=5')
+    await firstRun(page)
+    // Nobody chose a number, so it follows the plan.
+    await press(page, 'Xtream login')
+    await fill(page, 'Name', 'Lane')
+    await fill(page, 'Server address', mock.url)
+    await fill(page, 'Username', 'lane')
+    await fill(page, 'Password', 'lane-pass-789')
+    await press(page, 'Add source')
+    await until('Home', () => has(page, '.home .card'), 30000)
+    await press(page, 'Settings', '.header')
+    await until('the plan', async () => /3 streams at once\.\s+Your plan runs until [^.]+, 5 days from now\./.test(await text(page, '.source')), 15000)
+    assert.ok(await has(page, '.source__plan.is-urgent'), 'the last days stand out')
+    await shot('ends-soon')
+    // This link holds no login that Coax knows, but the channels in it do. A number chosen by hand stays.
+    await press(page, 'Add source', '.settings')
+    await fill(page, 'Name', 'Harbour TV')
+    await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u`)
+    await press(page, '1', '[aria-label="Streams allowed at once"]')
+    await press(page, 'Add source', 'form')
+    const harbour = '.source:nth-of-type(2)'
+    await until('the plan of a playlist', async () => /15 channels[\s\S]*1 stream at once \(your plan allows 2\)\.\s+Your plan runs until/.test(await text(page, harbour)), 20000)
+    assert.equal(await has(page, `${harbour} .is-urgent`), false)
+    await press(page, 'Edit', harbour)
+    await press(page, 'Automatic', '[aria-label="Streams allowed at once"]')
+    assert.match(await text(page, '.form'), /Your provider says 2\./)
+    await shot('automatic')
+    await press(page, 'Save changes', 'form')
+    await until('the plan’s number', async () => /2 streams at once\./.test(await text(page, harbour)))
+    // A plan that has ended says so after the next refresh.
+    await mock.control('control?provider=lane&ends=-2')
+    await press(page, 'Refresh now', '.source:nth-of-type(1)')
+    await until('the end of the plan', async () => /Your plan ended on /.test(await text(page, '.source')), 15000)
+    assert.doesNotMatch(await page.eval('document.body.innerHTML'), new RegExp(`${KEY}|lane-pass`), 'the answer repeats the login, which stays off the screen')
+    await shot('ended')
   },
 
   async 'search, saving and channel keys'({ page, mock, shot, kind }) {
