@@ -186,6 +186,7 @@ function hasGuide(source: AppState['providers'][number]) {
 export async function saveSource(source: Partial<Source>) {
   const result = await call<{ id: string; playlistChanged: boolean; guideChanged: boolean }>('source.save', { source })
   await reload()
+  stopGone()
   return result
 }
 
@@ -230,6 +231,9 @@ export function askPin(task: PinTask) {
 /** Something is locked, and the PIN hasn't been given. */
 export const shutAway = () => state.lock.pin && !state.lock.open && state.lock.on.length > 0
 
+/** There are sources, and none of them is on. */
+export const allOff = () => state.providers.length > 0 && state.providers.every((p) => !p.enabled)
+
 /** Sources that are locked, or have a locked category. */
 export const guardedSources = () => state.providers.filter((p) => state.lock.on.some((id) => id.split('|')[0] === p.id))
 
@@ -246,6 +250,8 @@ export async function setLock(id: string, name: string, on: boolean) {
   closing = true
   await call('lock.put', { id, on })
   await reload()
+  // The rest closes on leaving Settings, but whoever is in the room sees this now.
+  if (on) stopPlaying((c) => c.provider === id || `${c.provider}|${c.group}` === id)
   say(on ? `${name} is locked. It closes when you leave Settings.` : `${name} is unlocked`)
 }
 
@@ -253,7 +259,7 @@ export async function setLock(id: string, name: string, on: boolean) {
 export async function lockUp() {
   if (!state.lock.open) return
   closing = false
-  const on = document.hidden && platform.tv ? resting : tiles.map(channelOn).filter((c): c is Channel => !!c)
+  const on = document.hidden && platform.tv ? resting : onScreen()
   clearTimeout(zapTimer)
   dropPreview()
   lineup = []
@@ -266,20 +272,44 @@ export async function lockUp() {
   await call('lock.shut')
   const left = on.length ? await call<Channel[]>('cards', { ids: on.map((c) => c.id) }) : []
   resting = left
-  if (on.length && !left.length) stopWatching()
-  else if (left.length < on.length) {
-    know(left)
-    setPlaying(left[0])
-    if (!document.hidden) void player.arrange(left.map(target), left[0].id)
-  }
+  keepOnly(left, on)
   await reload()
+}
+
+const onScreen = () => tiles.map(channelOn).filter((c): c is Channel => !!c)
+
+/** Goes on with these of the channels that were on screen. */
+function keepOnly(left: Channel[], on: Channel[]) {
+  if (left.length === on.length) return
+  if (!left.length) return stopWatching()
+  know(left)
+  const ahead = left.find((c) => c.id === playing()?.id) ?? left[0]
+  setPlaying(ahead)
+  if (!document.hidden) void player.arrange(left.map(target), ahead.id)
+}
+
+/** Stops these channels wherever they play, and takes them out of channel up and down. */
+function stopPlaying(which: (channel: Channel) => boolean) {
+  clearTimeout(zapTimer)
+  lineup = lineup.filter((c) => !which(c))
+  const on = onScreen()
+  keepOnly(on.filter((c) => !which(c)), on)
+}
+
+/** After a source was turned off or removed. */
+const stopGone = () => stopPlaying((c) => !state.providers.some((p) => p.id === c.provider && p.enabled))
+
+export async function removeSource(id: string) {
+  await call('source.remove', { id })
+  await reload()
+  stopGone()
 }
 
 /** The way out: the PIN goes, and with it every source it guarded. */
 export async function forgetPin() {
   await call('lock.forget')
   await reload()
-  if (playing() && !state.providers.some((p) => p.id === playing()!.provider)) stopWatching()
+  stopGone()
   say('The PIN is gone')
 }
 

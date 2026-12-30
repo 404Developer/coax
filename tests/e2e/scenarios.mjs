@@ -877,6 +877,124 @@ export const scenarios = {
     assert.equal(await has(page, '.form__error'), false)
   },
 
+  async 'turning a source off and on'({ page, mock, shot, restart }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await press(page, 'Settings', '.header')
+    await addLane(page, mock)
+    const lane = '.source:nth-of-type(2)'
+    /** Goes to the button with the remote and presses OK. */
+    const choose = async (label) => {
+      await page.eval(`document.querySelector('${lane} button').focus()`)
+      for (let i = 0; i < 6 && (await focusedName(page)) !== label && (await page.eval('document.activeElement.innerText.trim()')) !== label; i++) await page.key('ArrowRight')
+      assert.equal(await page.eval('document.activeElement.innerText.trim()'), label)
+      await page.key('Enter')
+    }
+    /** Whether its channels are in the app, then back to its settings. */
+    const listed = async (wanted) => {
+      await press(page, 'Channels', '.header')
+      await until('the other source', async () => /Harbour News/.test(await text(page, '.view')))
+      const all = await text(page, '.view')
+      assert.equal(/Lantern Films|Old Pier Sport|Quarry FM/.test(all), wanted, all.slice(0, 600))
+      await press(page, 'Settings', '.header')
+    }
+    await listed(true)
+    await choose('Turn off')
+    await until('it to be off', async () => /Turn on/.test(await text(page, lane)), 5000)
+    assert.match(await text(page, '.source:nth-of-type(1)'), /Turn off/, 'the other one stays on')
+    assert.ok(await page.eval(`!!document.activeElement.closest('.source')`), 'the remote stays where it was')
+    await shot('off')
+    await listed(false)
+
+    // Still off the next time.
+    page = await restart()
+    await firstRun(page)
+    await until('Home', () => has(page, '.home .card'), 20000)
+    await press(page, 'Settings', '.header')
+    await until('it to be off still', async () => /Turn on/.test(await text(page, lane)))
+    await choose('Turn on')
+    await until('it to be on', async () => /Turn off/.test(await text(page, lane)), 5000)
+    assert.match(await text(page, lane), /3 channels/, 'with its channels')
+    await listed(true)
+
+    // With nothing left to watch.
+    await choose('Turn off')
+    await until('it to be off', async () => /Turn on/.test(await text(page, lane)), 5000)
+    await press(page, 'Turn off', '.source:nth-of-type(1)')
+    await until('both to be off', async () => !/Turn off/.test(await text(page, '.settings')), 5000)
+    for (const where of ['Channels', 'Home']) {
+      await press(page, where, '.header')
+      await until(`${where} to say why it is empty`, async () => /All your sources are turned off/.test(await text(page, '.view')))
+    }
+    await shot('all-off')
+    await until('the way back', async () => { await page.key('ArrowDown'); return (await page.eval('document.activeElement.innerText.trim()')) === 'Open Sources' }, 5000)
+    await page.key('Enter')
+    await until('the sources', () => has(page, lane))
+  },
+
+  async 'locking, turning off or removing what is playing'({ page, mock, shot, note, together }) {
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await press(page, 'Settings', '.header')
+    await addLane(page, mock)
+    const [harbour, lane] = ['.source:nth-of-type(1)', '.source:nth-of-type(2)']
+    /** Plays it in the corner, over the list of sources. */
+    const corner = async (channel) => {
+      await openChannel(page, channel)
+      if (page.codecs !== false) await moving(page, '.theatre')
+      await press(page, page.codecs !== false ? 'Mini player' : 'Keep browsing', '.theatre')
+      if (page.codecs !== false) await until('the corner', () => has(page, '.dock'))
+      await press(page, 'Settings', '.header')
+      await until('the sources', () => has(page, lane))
+    }
+    const stopped = async (why) => {
+      await until(`${why} to stop it`, async () => !(await has(page, '.dock')) && (await mock.stats()).open + (await mock.stats('lane')).open === 0, 8000)
+      assert.ok(await has(page, harbour), 'with the settings still open')
+    }
+
+    await corner('Harbour News')
+    await press(page, 'Lock', harbour)
+    for (const digit of '25802580') { await until('the PIN prompt', () => has(page, '.pin')); await page.key(digit); await sleep(120) }
+    await until('the lock', async () => /Locked/.test(await text(page, harbour)))
+    await stopped('locking')
+    await shot('locked')
+    await press(page, 'Locked', harbour)
+    await until('it to be open', async () => !/Locked/.test(await text(page, harbour)))
+
+    await corner('Harbour News')
+    await press(page, 'Turn off', harbour)
+    await stopped('turning it off')
+    await press(page, 'Turn on', harbour)
+    await until('it to be on', async () => /Turn off/.test(await text(page, harbour)))
+
+    // What another source sends goes on, until that one is removed.
+    if (together > 1 && page.codecs !== false) {
+      await press(page, 'Multiview', '.header')
+      for (const name of ['Harbour News', 'Lantern Films']) {
+        await until(`${name} in the picker`, () => page.eval(`(() => {
+          const card = [].slice.call(document.querySelectorAll('.picker .card')).find((c) => (c.getAttribute('aria-label') || '').indexOf('${name}') === 0)
+          if (card) card.focus()
+          return !!card
+        })()`))
+        await page.key('Enter')
+      }
+      await press(page, 'Watch 2 together', '.picker')
+      await until('both', async () => (await mock.stats()).open === 1 && (await mock.stats('lane')).open === 1)
+      await sleep(3000)
+      await press(page, 'Mini player', '.theatre')
+      await press(page, 'Settings', '.header')
+    } else await corner('Lantern Films')
+    await press(page, 'Turn off', harbour)
+    await until('it to be off', async () => /Turn on/.test(await text(page, harbour)))
+    await until('only the other one', async () => (await mock.stats()).open === 0 && (page.codecs === false || (await mock.stats('lane')).open === 1), 8000)
+    await sleep(1500)
+    if (page.codecs !== false) await moving(page, '.dock')
+    else note('needs video codecs for the picture')
+    await press(page, 'Remove', lane)
+    await press(page, 'Remove for good', lane)
+    await stopped('removing it')
+  },
+
   async 'what a provider says about the plan'({ page, mock, shot }) {
     await mock.control('control?provider=lane&limit=3&ends=5')
     await firstRun(page)

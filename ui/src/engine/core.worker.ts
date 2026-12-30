@@ -42,7 +42,7 @@ function take(core: Exports, ptr: number): Uint8Array {
 }
 
 export type Request =
-  | { op: 'call'; method: string; params: object; now: number }
+  | { op: 'call'; body: string }
   | { op: 'feed'; kind: 0 | 1; data: ArrayBuffer }
   | { op: 'export'; kind: 0 | 1; id: string }
   | { op: 'import'; kind: 0 | 1; id: string; data: ArrayBuffer }
@@ -51,8 +51,7 @@ async function handle(request: Request): Promise<unknown> {
   const core = await ready
   switch (request.op) {
     case 'call': {
-      const { method, params, now } = request
-      const bytes = encoder.encode(JSON.stringify({ method, params, now }))
+      const bytes = encoder.encode(request.body)
       const reply = JSON.parse(decoder.decode(take(core, withBytes(core, bytes, (ptr) => core.cx_call(ptr, bytes.length)))))
       if ('error' in reply) throw new Error(reply.error)
       return reply.ok

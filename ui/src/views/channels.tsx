@@ -2,11 +2,12 @@ import { createEffect, createMemo, createResource, createSignal, For, on, onClea
 import type { Category, Channel } from '../engine/types'
 import { Icon } from '../components/brand'
 import { Grid, type Spot } from '../components/grid'
+import { WhyEmpty } from '../components/empty'
 import { Locked } from '../components/pin'
 import { count } from '../format'
 import { focus, focusFirst, settle } from '../nav/focus'
 import { onAction } from '../nav/keys'
-import { call, dropPreview, modality, openCategory, recall, revision, shutAway, state, viewArg, wantPreview } from '../store'
+import { allOff, call, dropPreview, modality, openCategory, recall, revision, shutAway, state, viewArg, wantPreview } from '../store'
 import { steady } from '../steady'
 
 const preview = (channel: Channel) => {
@@ -64,7 +65,7 @@ export const Channels = () => {
       <Grid
         source={group() ?? ''} onFocus={preview} spot={before?.grid} where={(read) => (where = read)}
         load={(offset, limit) => call('channels', { group: group() ?? undefined, offset, limit })}
-        empty={<Show when={shutAway()} fallback={<p>No channels here. Hidden categories can be shown again in Settings.</p>}><Locked /></Show>}
+        empty={<Show when={allOff() || shutAway()} fallback={<p>No channels here. Hidden categories can be shown again in Settings.</p>}><WhyEmpty /></Show>}
       />
     </div>
   )

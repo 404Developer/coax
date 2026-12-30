@@ -62,7 +62,7 @@ export class WasmEngine implements Engine {
     const config = await this.vault.read('config')
     if (!config) return
     const text = new TextDecoder().decode(config)
-    await this.send({ op: 'call', method: 'host.load', params: { config: text }, now: now() })
+    await this.core('host.load', { config: text })
     for (const { id } of JSON.parse(text).providers as { id: string }[]) {
       for (const kind of [0, 1] as const) {
         const data = await this.vault.read(`${id}/${kind}`)
@@ -79,8 +79,9 @@ export class WasmEngine implements Engine {
     })
   }
 
+  /** As text, because a worker refuses the live objects the interface may pass. */
   private core<T>(method: string, params: object = {}) {
-    return this.send<T>({ op: 'call', method, params, now: now() })
+    return this.send<T>({ op: 'call', body: JSON.stringify({ method, params, now: now() }) })
   }
 
   async call<T>(method: string, params: object = {}): Promise<T> {

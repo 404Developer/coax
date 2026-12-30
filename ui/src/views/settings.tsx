@@ -6,7 +6,7 @@ import { ago, count, plan } from '../format'
 import { focus, focusFirst } from '../nav/focus'
 import { onAction } from '../nav/keys'
 import { mac } from '../platform/mac'
-import { allowed, arrival, askPin, call, checkUpdates, clock, guardedSources, installUpdate, leaveSettings, modality, platform, recall, refresh, reload, revision, say, setLock, setPrefs, state, update, work } from '../store'
+import { allowed, arrival, askPin, call, checkUpdates, clock, guardedSources, installUpdate, leaveSettings, modality, platform, recall, refresh, removeSource, revision, saveSource, say, setLock, setPrefs, state, update, work } from '../store'
 import { steady } from '../steady'
 import { ReceivePanel, SendChoice, SendPanel } from './pair'
 import { SourceForm } from './source-form'
@@ -63,12 +63,19 @@ const Sources = () => {
     setEditing(null)
     return true
   }, 4))
+  const failed = (error: unknown) => say(typeof error === 'string' ? error : (error as Error).message)
   const update = (id: string, what: { playlist: boolean; guide: boolean }) => {
-    refresh(id, what).then(() => say('Source updated'), (error) => say(typeof error === 'string' ? error : (error as Error).message))
+    refresh(id, what).then(() => say('Source updated'), failed)
   }
   const locked = (id: string) => state.lock.on.includes(id)
   /** Does it at once, or after the PIN where that is needed. */
-  const change = async (needed: boolean, act: () => void) => { if (!needed || (await allowed())) act() }
+  const change = async (needed: boolean, act: () => unknown) => {
+    try {
+      if (!needed || (await allowed())) await act()
+    } catch (error) {
+      failed(error)
+    }
+  }
   return (
     <div ref={root}>
       <Show when={editing()} fallback={
@@ -94,10 +101,10 @@ const Sources = () => {
                   <Button label="Refresh now" disabled={!!work[s.id]} onPress={() => update(s.id, { playlist: true, guide: true })} />
                   <Button label="Edit" onPress={() => void change(locked(s.id), () => setEditing(s))} />
                   <Button label={locked(s.id) ? 'Locked' : 'Lock'} icon={locked(s.id) ? 'lock' : undefined} active={locked(s.id)} onPress={() => void setLock(s.id, s.name, !locked(s.id))} />
-                  <Button label={s.enabled ? 'Turn off' : 'Turn on'} onPress={() => void change(locked(s.id), () => void call('source.save', { source: { ...s, enabled: !s.enabled } }).then(reload))} />
+                  <Button label={s.enabled ? 'Turn off' : 'Turn on'} onPress={() => void change(locked(s.id), () => saveSource({ ...s, enabled: !s.enabled }))} />
                   <Button label={removing() === s.id ? 'Remove for good' : 'Remove'} active={removing() === s.id} onPress={() => void change(guardedSources().includes(s), () => {
                     if (removing() !== s.id) return void setRemoving(s.id)
-                    void call('source.remove', { id: s.id }).then(reload).then(() => focusFirst(root))
+                    return removeSource(s.id).then(() => focusFirst(root))
                   })} />
                 </div>
               </div>

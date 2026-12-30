@@ -124,6 +124,8 @@ this device. Locked channels stay out of Home, the guide, search, previews, your
 channel numbers. In the lists you see a locked category, or the name of a locked source, with a padlock:
 choose it and type the PIN.
 
+Locking something that is playing stops it at once.
+
 The PIN opens everything at once. It all closes again when you press the padlock in the top bar, close
 Coax or put the TV on something else, or leave Coax alone for 30 minutes with nothing playing. If you
 typed the PIN in Settings, it closes when you leave Settings.

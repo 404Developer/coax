@@ -3,7 +3,7 @@ import type { Channel, HomeRow } from '../engine/types'
 import { Art } from '../components/art'
 import { Button, Loop, Meter, Tags } from '../components/brand'
 import { Row } from '../components/card'
-import { Locked } from '../components/pin'
+import { WhyEmpty } from '../components/empty'
 import { PreviewNote } from '../components/stage'
 import { headline, left, progress, span, time } from '../format'
 import { focused, focusFirst, lastUsed, settle } from '../nav/focus'
@@ -121,7 +121,7 @@ export const Home = () => {
       </div>
       <div class="rows" data-scroll="y" data-align="start" ref={rows} onScroll={track}>
         <Show when={home.latest} fallback={<div class="centre"><Loop /></div>}>
-          <For each={home.latest!.rows} fallback={<div class="centre centre--text"><Locked /></div>}>
+          <For each={home.latest!.rows} fallback={<div class="centre centre--text"><WhyEmpty /></div>}>
             {(row, i) => <Row row={row} near={near(i())} onFocus={pick} default={i() === 0} onAll={row.group ? () => go('channels', row.group) : undefined} />}
           </For>
         </Show>
