@@ -73,11 +73,11 @@ export const Welcome = (props: { onDone: () => void }) => {
         <h1>Bring your own channels.</h1>
         <p>Coax turns the playlist and guide you already have into live TV that’s easy to browse. Add as many sources as you like.</p>
         <Show when={platform.callers}>
-          <p class="welcome__pair"><b>Coax on your computer too?</b> Skip the typing: open Settings there and choose Send to a device.</p>
+          <p class="welcome__pair"><b>Coax on another device?</b> Skip the typing: open Settings there and choose Send to a device.</p>
         </Show>
         <Show when={platform.receiver && !getting() && !id()}>
-          <p class="welcome__pair"><b>Coax on another computer?</b> Copy its sources instead of typing them.</p>
-          <Button label="Get from a computer" icon="computer" onPress={() => show(true)} />
+          <p class="welcome__pair"><b>Coax on another device?</b> Copy its sources instead of typing them.</p>
+          <Button label="Get from a device" icon="computer" onPress={() => show(true)} />
         </Show>
       </div>
       <div class="welcome__main" data-scroll="y" ref={form}>

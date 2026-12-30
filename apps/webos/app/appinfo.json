@@ -1,6 +1,6 @@
 {
   "id": "app.coaxtv.player",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "vendor": "Coax",
   "type": "web",
   "main": "index.html",

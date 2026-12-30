@@ -40,6 +40,7 @@ export class WebosBackend implements Backend {
 const PROOF_MS = 8000
 
 class PipelineMedia extends ElementMedia {
+  protected readonly player = "The TV's own player"
   private proof?: ReturnType<typeof setTimeout>
 
   constructor(private stream: OpenedStream, events: MediaEvents, private classify: Classify) {
@@ -56,8 +57,8 @@ class PipelineMedia extends ElementMedia {
 
   /** A source that said no shouldn't be asked again with another player. */
   private async refused() {
-    const status = await this.stream.status?.().catch(() => 0) ?? 0
-    if (status >= 400) this.fail(await this.classify(status, this.stream.othersOpen))
+    const answer = await this.stream.status?.().catch(() => null)
+    if (answer && answer.status >= 400) this.fail(await this.classify(answer.status, this.stream.othersOpen, answer.said))
     else this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
   }
 

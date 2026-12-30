@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "coax"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "coax-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "aes-gcm",
  "flate2",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "coax-wasm"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "coax-core",
  "serde_json",

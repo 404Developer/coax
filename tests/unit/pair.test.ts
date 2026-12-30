@@ -102,6 +102,6 @@ describe('a TV that a computer calls', () => {
     for (const [i, junk] of ['', '{', '[]', '7', 'null', '{"answer":5}'].entries()) await tv.hears(i + 10, junk)
     expect(tv.closed).toEqual([10, 11, 12, 13, 14, 15])
     await tv.hello(1, '   ')
-    expect(tv.shown?.computer).toBe('A computer')
+    expect(tv.shown?.computer).toBe('Another device')
   })
 })

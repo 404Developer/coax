@@ -84,7 +84,7 @@ fn a_paired_tv_starts_with_the_computers_number() {
     let id = save(&mut pc, lane(true, 1));
     pc.install_account(&id, Some(PLAN), NOW);
     let mut tv = Core::default();
-    tv.receive(&pc.share(), NOW).unwrap();
+    tv.receive(&pc.share(&pc.provider_ids()).unwrap(), NOW).unwrap();
     assert_eq!((&source(&mut tv)["maxConnections"], &source(&mut tv)["autoConnections"]), (&json!(4), &json!(true)));
 }
 

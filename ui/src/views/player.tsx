@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { Channel, Programme } from '../engine/types'
 import { Button, Icon, Loop, Mark, Meter, Tags } from '../components/brand'
+import { Playback } from '../components/facts'
 import { progress, span, time } from '../format'
 import { focus, focusFirst, nearest } from '../nav/focus'
 import { onAction, type Action } from '../nav/keys'
@@ -206,7 +207,7 @@ export const Theatre = () => {
     <div class="theatre" data-scope ref={root} onPointerMove={wake} onDblClick={(e) => { if (!(e.target as HTMLElement).closest('button, input')) void platform.fullscreen?.toggle() }}>
       <Wall>{(t) => <Show when={many()}><TileCover tile={t} onSolo={() => setSolo(true)} /></Show>}</Wall>
       <Show when={!many() && (main.phase === 'opening' || main.phase === 'retrying' || (main.phase === 'playing' && main.buffering && !main.paused))}>
-        <div class="theatre__wait"><Loop /><p>{main.phase === 'retrying' ? 'Reconnecting' : ''}</p></div>
+        <div class="theatre__wait"><Loop /><p>{main.phase !== 'retrying' ? '' : main.away ? 'The channel has stopped. Coax keeps trying.' : 'Reconnecting'}</p></div>
       </Show>
       <Show when={!many() && main.phase === 'playing' && main.soundOnly}><div class="theatre__wait"><Mark class="theatre__mark" /><p>Sound only. This device can’t show a picture for this channel.</p></div></Show>
       <Show when={problem()}>
@@ -222,6 +223,7 @@ export const Theatre = () => {
           </div>
         </div>
       </Show>
+      <Show when={state.prefs.playbackInfo && !problem()}><Playback /></Show>
       <Show when={typed()}><div class="theatre__digits">{typed()}</div></Show>
       <Show when={many()}>
         <div class="wallbar" aria-hidden={!shown()}>

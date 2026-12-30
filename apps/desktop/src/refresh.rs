@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
+use tokio::time::timeout;
 
 #[derive(Clone, Serialize)]
 struct Progress<'a> {
@@ -43,7 +44,9 @@ async fn download(host: &Host, url: &str, head: HeaderMap, tx: mpsc::Sender<Resu
     let status = response.status();
     if !status.is_success() {
         host.log(&format!("download refused with status {status}"));
-        return Err(failure::explain_download(failure::classify(status.as_u16(), "", false)).into());
+        let kind = failure::classify(status.as_u16(), "", false);
+        let said = timeout(Duration::from_secs(2), response.chunk()).await.ok().and_then(Result::ok).flatten().unwrap_or_default();
+        return Err(failure::upkeep(kind, &String::from_utf8_lossy(&said)).unwrap_or(failure::explain_download(kind)).into());
     }
     loop {
         match response.chunk().await {

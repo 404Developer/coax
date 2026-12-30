@@ -44,6 +44,12 @@ pub fn explain(kind: Kind) -> &'static str {
     }
 }
 
+/// Some say so themselves, on the page they send in place of everything else.
+/// Then nothing here will open, and it isn't the channel, the link or Coax.
+pub fn upkeep(kind: Kind, body: &str) -> Option<&'static str> {
+    (kind == Kind::Server && body.to_ascii_lowercase().contains("maintenance")).then_some("The source is down for maintenance. Try again later.")
+}
+
 /// The same failures when fetching a playlist or a guide instead of a channel.
 pub fn explain_download(kind: Kind) -> &'static str {
     match kind {
@@ -66,6 +72,15 @@ mod tests {
         assert_eq!(classify(404, "", true), Kind::Missing);
         assert_eq!(classify(502, "", true), Kind::Server);
         assert_eq!(classify(0, "", false), Kind::Offline);
+    }
+
+    #[test]
+    fn a_source_that_is_down_for_everyone_says_so() {
+        let page = "<!DOCTYPE html><title>Maintenance in Progress</title>";
+        assert!(upkeep(classify(503, page, false), page).is_some());
+        assert!(upkeep(classify(503, "", false), "").is_none());
+        // A channel can be called that, and a refusal is still a refusal.
+        assert!(upkeep(classify(403, page, false), page).is_none());
     }
 
     #[test]

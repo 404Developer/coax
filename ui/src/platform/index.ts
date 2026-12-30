@@ -2,7 +2,7 @@ import type { Engine } from '../engine/types'
 import type { Backend } from '../playback/manager'
 import type { Classify } from '../playback/mse'
 import type { Net } from '../engine/wasm'
-import type { CallerLine, DeviceFinder, Receiver } from '../pair'
+import { Giver, type CallerLine, type DeviceFinder, type Receiver } from '../pair'
 import type { Updates } from '../updates'
 
 export interface Platform {
@@ -12,13 +12,15 @@ export interface Platform {
   /** Remote-first devices start in key mode and hide pointer-only affordances. */
   tv: boolean
   exit(): void
-  /** On a computer: finds devices to copy sources to. */
+  /** Finds devices to copy sources to. */
   finder?: DeviceFinder
-  /** On a computer: another one that wants to do that. */
+  /** On a computer: another device that wants to do that. */
   receiver?: Receiver
-  /** On a TV: computers that want to do that. */
+  /** On a TV: other devices that want to do that. */
   callers?: CallerLine
   updates?: Updates
+  /** Whether the screen follows the channel's own rate of pictures. */
+  matchRate?(on: boolean): void
   fullscreen?: { toggle(): Promise<void>; enter(): Promise<void>; leave(): Promise<boolean> }
   /** On a computer: picture in picture. */
   pip?: SmallWindow
@@ -72,32 +74,39 @@ async function desktop(): Promise<Platform> {
 async function android(): Promise<Platform> {
   const [{ AndroidBackend }, { androidCallers, androidUpdates }, { WasmEngine }] = await Promise.all([import('../playback/android'), import('./android'), import('../engine/wasm')])
   const native = window.CoaxNative!
+  const callers = androidCallers(native)
   // The shell answers this same-origin path, following redirects and sending
   // the headers a page may not set.
   const net: Net = {
     get: (url, headers) => fetch(`/__net__?u=${encodeURIComponent(url)}&h=${encodeURIComponent(JSON.stringify(headers))}`, { cache: 'no-store' }),
   }
+  const engine = new WasmEngine(net, ['native'])
   return {
     name: 'android',
     tv: true,
-    engine: new WasmEngine(net, ['native']),
+    engine,
+    finder: new Giver(callers, (method, params) => engine.call(method, params)),
     backend: (classify) => new AndroidBackend(native, classify),
     exit: () => native.exit(),
-    callers: androidCallers(native),
+    callers,
     updates: androidUpdates(native, net),
+    matchRate: (on) => native.match(on),
   }
 }
 
 async function webos(): Promise<Platform> {
   const [{ WebosBackend }, { webosNet, webosCallers, webosUpdates, exitApp }, { WasmEngine }] = await Promise.all([import('../playback/webos'), import('./webos'), import('../engine/wasm')])
   const net = webosNet(direct)
+  const engine = new WasmEngine(net, ['native', 'mse'])
+  const callers = webosCallers()
   return {
     name: 'webos',
     tv: true,
-    engine: new WasmEngine(net, ['native', 'mse']),
+    engine,
+    finder: new Giver(callers, (method, params) => engine.call(method, params)),
     backend: (classify) => new WebosBackend(classify),
     exit: exitApp,
-    callers: webosCallers(),
+    callers,
     updates: webosUpdates(net),
   }
 }

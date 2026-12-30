@@ -25,9 +25,9 @@ export function deviceFinder(): DeviceFinder {
       await invoke('pair_search')
     },
     connect: (id) => invoke('pair_connect', { id }),
-    async send(code) {
+    async send(code, sources) {
       try {
-        return await invoke<string[]>('pair_send', { code })
+        return await invoke<string[]>('pair_send', { code, sources })
       } catch (error) {
         const { message, wrong } = error as { message?: string; wrong?: boolean }
         throw new PairProblem(message ?? String(error), wrong)

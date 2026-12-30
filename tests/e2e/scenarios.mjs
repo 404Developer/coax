@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { sleep, until } from './cdp.mjs'
 import { TARGETS } from './targets.mjs'
-import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, loudness, moving, openChannel, openSearch, pointAt, press, text, video, walls } from './steps.mjs'
+import { addHarbour, addLane, count, fill, firstRun, focusCard, has, keys, KEY, loudness, moving, openChannel, openSearch, pointAt, press, text, tickOnly, ticks, video, walls } from './steps.mjs'
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
 
@@ -513,7 +513,7 @@ export const scenarios = {
   },
 
   async 'a source whose stream arrives in a state'({ page, mock, note, kind }) {
-    if (!['windows', 'mac', 'webos'].includes(kind)) return note('Android plays streams as they come')
+    if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
     await addHarbour(page, mock)
     // Apple's decoder gives up on a damaged picture, so a Mac gets the clocks first and the lost bytes after.
@@ -523,6 +523,16 @@ export const scenarios = {
     await moving(page, '.theatre', 7000)
     note(`playing after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
     // Long enough for the clocks to part twice more and bytes to go missing four times.
+    if (kind === 'android') {
+      // The player's own clock isn't on the page, but it says when it had to wait.
+      await sleep(17000)
+      const [player] = await page.eval(`Object.values(window.__players)`)
+      note(`${player.stats.repairs} repairs, ${player.stats.dropped} of ${player.stats.pictures} pictures left out`)
+      assert.ok(player.stats.repairs >= 3 && player.stats.pictures > 350)
+      assert.equal((await mock.stats()).total, 1, 'without asking the source again')
+      assert.equal(await has(page, '.theatre__wait'), false)
+      return void (await moving(page, '.theatre', 7000))
+    }
     const from = (await video(page, '.theatre')).time
     const began = Date.now()
     await sleep(17000)
@@ -545,6 +555,127 @@ export const scenarios = {
     await until('a new connection after a damaged picture', async () => (await mock.stats()).total > 2, 15000)
     await moving(page, '.theatre', 7000)
     assert.doesNotMatch(await text(page, '.osd__tags'), /onverted/)
+  },
+
+  async 'a source that breaks off'({ page, mock, shot, note, kind }) {
+    if (page.codecs === false) return note('needs video codecs')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await press(page, 'Settings', '.header')
+    await press(page, 'Viewing')
+    const info = (then) => page.eval(`[...document.querySelectorAll('[role=switch]')].find((e) => /Playback information/.test(e.innerText))?.${then}`)
+    await until('the setting, off to begin with', async () => (await info(`getAttribute('aria-checked')`)) === 'false')
+    await info('click()')
+    await until('the setting', async () => (await info(`getAttribute('aria-checked')`)) === 'true')
+    await shot('setting')
+    await openChannel(page, 'Meridian One')
+    await moving(page, '.theatre')
+    const player = kind === 'android' ? `Object.keys(window.__players).join()` : `(window.__kept ??= document.querySelector('.theatre .tile__video :first-child')) === document.querySelector('.theatre .tile__video :first-child')`
+    const same = await page.eval(player)
+    const stats = () => mock.stats()
+    const control = (what) => mock.control(`control?provider=harbour&${what}`)
+    const facts = async () => (await text(page, '.facts')).replace(/\s+/g, ' ')
+    await until('the figures', async () => /Picture 1280 × 720, 2\d a second/.test(await facts()), 10000)
+    await sleep(2000)
+
+    // A short break is dealt with below the player, which goes on with what it has.
+    let began = Date.now()
+    await control('cut')
+    await until('the source to be joined again', async () => (await stats()).total === 2, 6000)
+    note(`joined again after ${((Date.now() - began) / 1000).toFixed(1)} s`)
+    await moving(page, '.theatre', 7000)
+    assert.equal(await page.eval(player), same, 'by the same player')
+    await until('the count', async () => /Reconnected Once/.test(await facts()), 5000)
+    note(await facts())
+    await shot('figures')
+    assert.doesNotMatch(await text(page, 'body'), new RegExp(`${KEY}|127\\.0\\.0\\.1`))
+
+    // One that stays connected but sends nothing.
+    began = Date.now()
+    await control('cut=quiet')
+    await until('a quiet source to be left for a new connection', async () => (await stats()).total === 3, 18000)
+    note(`left a quiet source after ${((Date.now() - began) / 1000).toFixed(1)} s`)
+    await moving(page, '.theatre', 7000)
+    assert.equal(await page.eval(player), same, 'by the same player')
+    assert.equal((await stats()).peak, 1, 'never two connections')
+
+    // Gone for longer: the last picture stays, and Coax keeps trying.
+    await control('cut&down=99')
+    await until('it to say so', async () => /Reconnecting/.test(await text(page, '.theatre__wait')), 25000)
+    if (kind !== 'android') {
+      const still = await page.eval(`(() => {
+        const from = document.querySelector('.theatre .media--still, .theatre .tile__video > canvas')
+        if (!from) return null
+        const c = Object.assign(document.createElement('canvas'), { width: 64, height: 36 }).getContext('2d')
+        c.drawImage(from, 0, 0, 64, 36)
+        return c.getImageData(0, 0, 64, 36).data.reduce((a, b) => a + b, 0) / (64 * 36 * 4)
+      })()`)
+      note(`a held picture of brightness ${still?.toFixed(0)}`)
+      assert.ok(still > 70, 'the last picture is still up')
+    }
+    await shot('held')
+    await control('down=0')
+    await moving(page, '.theatre', 25000)
+    await until('the held picture to go', async () => !(await has(page, '.media--still')) && !(await has(page, '.theatre__wait')), 5000)
+
+    // The usual link stays dead, but the other form of it works.
+    await control('cut&down=99&spare')
+    began = Date.now()
+    await until('the other link', async () => kind === 'android' ? page.eval(`Object.values(window.__players).some((p) => p.playing)`).then(async (on) => on && (await stats()).open === 0 && !(await has(page, '.theatre__wait')) && Date.now() - began > 9000) : (await stats()).open === 0 && !(await has(page, '.theatre__wait')) && (await video(page, '.theatre'))?.width > 0 && Date.now() - began > 9000, 45000)
+    note(`on the other link after ${((Date.now() - began) / 1000).toFixed(1)} s`)
+    await moving(page, '.theatre', 7000)
+    assert.equal((await stats()).peak, 1, 'never two connections')
+  },
+
+  async 'an interlaced channel'({ page, mock, shot, note, kind }) {
+    if (kind !== 'windows' && kind !== 'mac') return note("the TV's own player deals with these")
+    await firstRun(page)
+    await addHarbour(page, mock)
+    // Lets the test read back what was drawn.
+    await page.eval(`(() => { const real = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, options) { return real.call(this, kind, kind === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options) } })()`)
+    await openChannel(page, 'Meridian One')
+    await moving(page, '.theatre')
+    await sleep(1500)
+    assert.equal(await has(page, '.theatre canvas'), false, 'whole pictures are left alone')
+    await openChannel(page, 'Check: interlaced picture')
+    await moving(page, '.theatre')
+    await until('the picture to be smoothed', () => has(page, '.theatre canvas:not([hidden])'), 8000)
+    await sleep(1000)
+    /** How much lines stick out from both of their neighbours: the comb, and hardly anything else. */
+    const comb = `(from) => {
+      const c = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 }).getContext('2d')
+      c.drawImage(from, 0, 0)
+      const { data } = c.getImageData(480, 200, 960, 600)
+      let sum = 0
+      for (let y = 1; y < 599; y++) for (let x = 0; x < 960; x++) {
+        const at = (y * 960 + x) * 4 + 1, up = data[at] - data[at - 3840], down = data[at] - data[at + 3840]
+        if (up * down > 0) sum += Math.min(Math.abs(up), Math.abs(down))
+      }
+      return sum / 960 / 598
+    }`
+    const [sent, drawn] = await page.eval(`(() => { const comb = ${comb}; return [comb(document.querySelector('.theatre video')), comb(document.querySelector('.theatre canvas'))] })()`)
+    note(`comb ${sent.toFixed(2)} as sent, ${drawn.toFixed(2)} as drawn`)
+    assert.ok(sent > 1 && drawn < sent / 3)
+    // Both halves of each picture are shown, one after the other.
+    const rate = await page.eval(`new Promise((done) => {
+      const from = document.querySelector('.theatre canvas'), c = Object.assign(document.createElement('canvas'), { width: 64, height: 36 }).getContext('2d', { willReadFrequently: true })
+      let last = '', changes = 0
+      const until = performance.now() + 2000
+      const look = () => {
+        c.drawImage(from, 0, 0, 64, 36)
+        const now = c.getImageData(0, 0, 64, 36).data.join()
+        if (now !== last) changes++
+        last = now
+        performance.now() < until ? setTimeout(look, 5) : done(changes / 2)
+      }
+      look()
+    })`)
+    note(`${rate} different pictures a second`)
+    assert.ok(rate > 38, 'motion is twice as smooth as the 25 pictures it is sent as')
+    await shot('smoothed')
+    await press(page, 'Mini player', '.theatre')
+    await until('no smoothing in the small picture', async () => !(await has(page, '.dock canvas:not([hidden])')), 5000)
+    await moving(page, '.dock__video')
   },
 
   async 'conversion on a PC without HEVC or Dolby'({ page, mock, shot, note, kind }) {
@@ -590,6 +721,16 @@ export const scenarios = {
     assert.match(await text(page, '.problem p'), /isn't available|format/)
     assert.doesNotMatch(await text(page, 'body'), new RegExp(KEY))
     await shot('missing')
+    // One that is down altogether says so itself, for channels and for the playlist.
+    await mock.control('control?provider=harbour&upkeep')
+    await openChannel(page, 'Meridian One')
+    await until('the reason', async () => /down for maintenance/.test(await text(page, '.problem p').catch(() => '')), 40000)
+    await shot('maintenance')
+    await page.key('Escape')
+    await press(page, 'Settings', '.header')
+    await press(page, 'Refresh now', '.source')
+    await until('the reason there', async () => /Channels: The source is down for maintenance[\s\S]*last good list/.test(await text(page, '.source')), 15000)
+    await mock.control('control?provider=harbour')
     // A stream that dies is reconnected without the viewer doing anything.
     await openChannel(page, 'Check: drops after 6 seconds')
     await moving(page, '.theatre')
@@ -651,11 +792,29 @@ export const scenarios = {
     await fill(page, 'Name', 'Harbour TV')
     await fill(page, 'Playlist link', `${mock.url}/harbour/${KEY}/playlist.m3u`)
     await fill(page, 'Guide link', `${mock.url}/wrong/epg.xml`)
+    // A TV's storage can be slow. What was asked before the guide failed then
+    // comes back after it, and mustn't hide the reason.
+    await page.eval(`(() => {
+      const encrypt = SubtleCrypto.prototype.encrypt
+      window.saving = 0
+      SubtleCrypto.prototype.encrypt = async function (how, key, data) {
+        const text = new TextDecoder().decode(data)
+        if (text.startsWith('{') && !text.includes('Nothing was found')) {
+          window.saving++
+          await new Promise((done) => setTimeout(done, 1500))
+          setTimeout(() => window.saving--, 300)
+        }
+        return encrypt.call(this, how, key, data)
+      }
+    })()`)
     await press(page, 'Add source')
     await until('Home without a guide', () => has(page, '.home .card'), 30000)
     await press(page, 'Settings', '.header')
-    await until('the reason', async () => /Guide: Nothing was found at this link/.test(await text(page, '.source')), 15000)
-    assert.match(await text(page, '.source'), /15 channels/)
+    const why = async () => /Guide: Nothing was found at this link/.test(await text(page, '.source'))
+    await until('the reason', why, 15000)
+    await until('storage to finish', async () => (await page.eval('window.saving')) === 0)
+    assert.ok(await why(), 'an older answer hid the reason')
+    assert.match(await text(page, '.source'), /16 channels/)
     // Correcting the link is all it takes.
     await press(page, 'Edit', '.source')
     await fill(page, 'Guide link', `${mock.url}/harbour/${KEY}/epg.xml`)
@@ -714,7 +873,7 @@ export const scenarios = {
     await press(page, 'Remove for good', '.source')
     await until('one source left', async () => (await count(page, '.source')) === 1)
     await press(page, 'Refresh now', '.source')
-    await until('the kept source to still work after an edit', async () => /15 channels/.test(await text(page, '.source')) && !(await has(page, '.bar')), 15000)
+    await until('the kept source to still work after an edit', async () => /16 channels/.test(await text(page, '.source')) && !(await has(page, '.bar')), 15000)
     assert.equal(await has(page, '.form__error'), false)
   },
 
@@ -740,7 +899,7 @@ export const scenarios = {
     await press(page, '1', '[aria-label="Streams allowed at once"]')
     await press(page, 'Add source', 'form')
     const harbour = '.source:nth-of-type(2)'
-    await until('the plan of a playlist', async () => /15 channels[\s\S]*1 stream at once \(your plan allows 2\)\.\s+Your plan runs until/.test(await text(page, harbour)), 20000)
+    await until('the plan of a playlist', async () => /16 channels[\s\S]*1 stream at once \(your plan allows 2\)\.\s+Your plan runs until/.test(await text(page, harbour)), 20000)
     assert.equal(await has(page, `${harbour} .is-urgent`), false)
     await press(page, 'Edit', harbour)
     await press(page, 'Automatic', '[aria-label="Streams allowed at once"]')
@@ -1228,13 +1387,29 @@ export const scenarios = {
       name = (await until('a field for the code', label)).replace('Code shown on ', '')
       await fill(pc, `Code shown on ${name}`, digits)
     }
+    /** Opens the question and answers it: only these sources stay ticked. */
+    const send = async (...names) => {
+      await press(pc, 'Send to a device', '.settings')
+      await until('the question', () => has(pc, '.choose'))
+      await tickOnly(pc, names)
+      await press(pc, 'Continue', '.choose')
+    }
     try {
       await firstRun(pc)
       await addHarbour(pc, mock)
       await firstRun(tv)
       await press(pc, 'Settings', '.header')
-      const started = Date.now()
+      await addLane(pc, mock)
+      // Escape leaves the question and nothing else.
       await press(pc, 'Send to a device', '.settings')
+      await until('the question', () => has(pc, '.choose'))
+      assert.deepEqual(await ticks(pc), [['Harbour TV', true], ['Lane', true]])
+      if (onPc) await shot('choose')
+      await pc.key('Escape')
+      await until('the question to go', async () => !(await has(pc, '.choose')))
+      assert.equal(await count(pc, '.source'), 2)
+      const started = Date.now()
+      await send('Harbour TV', 'Lane')
       await choose()
       const first = await code()
       note(`the code was on the TV ${Date.now() - started} ms after the click`)
@@ -1243,17 +1418,18 @@ export const scenarios = {
       await until('a new code', async () => (await code()) !== first)
       await until('the reason on the computer', async () => /isn’t the code/.test(await text(pc, '.settings')))
       await type(await code())
-      await until('the computer to say so', async () => (await text(pc, '.settings')).includes(`Harbour TV is on ${name} now`))
+      await until('the computer to say so', async () => (await text(pc, '.settings')).includes(`Harbour TV and Lane are on ${name} now`))
       // Nothing was pressed on the TV, and it goes on to Home by itself.
       await until('Home on the TV', () => has(tv, '.home .card'), 30000)
       assert.equal(await has(tv, '.pair'), false)
       await press(tv, 'Settings', '.header')
-      await until('the same source on the TV', async () => /Harbour TV[\s\S]*15 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(tv, '.source')), 20000)
+      await until('the same source on the TV', async () => /Harbour TV[\s\S]*16 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(tv, '.source')), 20000)
+      await until('the other one, with its channels', async () => /Lane[\s\S]*3 channels[\s\S]*Guide covers/.test(await text(tv, '.settings')), 20000)
       assert.doesNotMatch(await tv.eval('document.body.innerHTML'), new RegExp(KEY), 'links stay masked on the TV')
 
       // Again, but the viewer declines with the remote, and then changes their mind.
       await press(pc, 'Done', '.settings')
-      await press(pc, 'Send to a device', '.settings')
+      await send('Harbour TV')
       await choose()
       await code()
       await tv.key('Escape')
@@ -1263,16 +1439,140 @@ export const scenarios = {
       await choose()
       await type(await code())
       await until('nothing new', async () => /already has everything/.test(await text(tv, '.toast')))
-      assert.equal(await count(tv, '.source'), 1, 'pairing twice adds nothing twice')
+      await until('only the chosen one to go', async () => (await text(pc, '.settings')).includes(`Harbour TV is on ${name} now`))
+      assert.equal(await count(tv, '.source'), 2, 'pairing twice adds nothing twice')
 
       // Closing the panel on the computer clears the TV's screen.
       await press(pc, 'Done', '.settings')
-      await press(pc, 'Send to a device', '.settings')
+      await send('Lane')
       await choose()
       await code()
       await press(pc, 'Cancel', '.settings')
       await until('the code to go', async () => !(await has(tv, '.pair')))
       note(`paired with ${name}`)
+      for (const line of otherPage.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
+    } finally {
+      await other.shut(otherPage).catch(() => {})
+      other.clean()
+    }
+  },
+
+  async 'sending sources from a TV'({ page, mock, shot, note, kind, app, restart }) {
+    const onPc = kind === 'windows' || kind === 'mac'
+    if (!onPc && kind !== 'android' && !kind.startsWith('webos')) return note('needs a computer and a TV on one network')
+    if (kind !== 'mac' && !existsSync(process.env.COAX_EXE ?? 'target/release/coax.exe')) return note('needs the Windows app: npm run desktop:build')
+    const { url, pairPort } = app.join ? await app.join(mock) : { url: mock.url, pairPort: app.pairPort }
+    mock.url = url
+    // A Windows PC can't be called, so it does the calling.
+    const other = await TARGETS[onPc ? 'webos' : 'windows'](mock, { pairPort, pairAs: ',here,asks' })
+    let otherPage = await other.open()
+    if (onPc) { app.pairAs = ',here,asks'; page = await restart() }
+    let [pc, tv] = onPc ? [page, otherPage] : [otherPage, page]
+    const code = () => until('a code on the computer', async () => (await text(pc, '.pair__code')).replace(/\D/g, ''))
+    const panel = () => until('the panel', async () => /Waiting for the other device/.test(await text(pc, 'body')))
+    const typed = () => tv.eval(`document.querySelector('.code__digits') && document.querySelector('.code__digits').textContent`)
+    const on = () => tv.eval(`document.activeElement.getAttribute('aria-label') || document.activeElement.innerText`)
+    const field = () => until('the keys', async () => (await typed()) !== null && (await on()) === '5')
+    const send = async (...names) => {
+      await press(tv, 'Send to a device', '.settings')
+      await until('the question', () => has(tv, '.choose'))
+      await tickOnly(tv, names)
+      await press(tv, 'Continue', '.choose')
+    }
+    try {
+      await firstRun(tv)
+      await addHarbour(tv, mock)
+      await press(tv, 'Settings', '.header')
+      await addLane(tv, mock)
+      await firstRun(pc)
+      await press(pc, 'Get from a device')
+      await panel()
+      await press(tv, 'Send to a device', '.settings')
+      await until('the question', () => has(tv, '.choose'))
+      assert.deepEqual(await ticks(tv), [['Harbour TV', true], ['Lane', true]])
+      // With the remote alone: up to the second one, off and on again, and back to Continue.
+      const under = () => tv.eval(`(() => { const at = document.activeElement.closest('.choose [data-f]'); return at && at.innerText.split('\\n')[0].trim() })()`)
+      await until('Continue under the remote', async () => (await under()) === 'Continue')
+      await keys(tv, ['ArrowUp', 'ArrowUp'])
+      assert.equal(await under(), 'Harbour TV')
+      await tv.key('ArrowDown')
+      assert.equal(await under(), 'Lane')
+      if (!onPc) await shot('choose')
+      await tv.key('Enter')
+      assert.deepEqual(await ticks(tv), [['Harbour TV', true], ['Lane', false]])
+      await tv.key('Enter')
+      await tv.key('ArrowDown')
+      assert.equal(await under(), 'Continue')
+      await tv.key('Enter')
+      // Somebody waits at that computer, so it needs no choosing.
+      const first = await code()
+      await field()
+      // Number keys, and Back for a wrong one.
+      await keys(tv, ['1', '2', 'Escape'])
+      await until('one digit less', async () => (await typed()) === '1')
+      if (!onPc) await shot('code')
+      await keys(tv, [...(first === '111111' ? '12222' : '11111')])
+      await until('a new code', async () => (await code()) !== first)
+      await until('the reason on the TV', async () => /isn’t the code/.test(await text(tv, '.settings')))
+      assert.equal(await typed(), '')
+      // And the keys on the screen, for a remote without numbers.
+      const right = await code()
+      for (const digit of right.slice(0, 5)) await press(tv, digit, '.code__keys')
+      assert.equal(await typed(), right.slice(0, 5))
+      await press(tv, right[5], '.code__keys')
+      await until('the TV to say so', async () => /Harbour TV and Lane are on .+ now/.test(await text(tv, '.settings')))
+      if (!onPc) await shot('sent')
+      await until('Home on the computer', () => has(pc, '.home .card'), 30000)
+      await press(pc, 'Settings', '.header')
+      await until('both sources there', async () => /Harbour TV[\s\S]*16 channels[\s\S]*2 streams at once[\s\S]*Lane[\s\S]*3 channels/.test(await text(pc, '.settings')), 20000)
+      assert.doesNotMatch(await pc.eval('document.body.innerHTML'), new RegExp(KEY), 'links stay masked')
+
+      // Done with that, the TV can be sent something again.
+      await press(tv, 'Done', '.settings')
+      await press(pc, 'Send to a device', '.settings')
+      await until('the question', () => has(pc, '.choose'))
+      await press(pc, 'Continue', '.choose')
+      await until('the TV in the list', () => pc.eval(`(() => { const it = document.querySelector('.settings .line'); if (it) it.click(); return !!it })()`))
+      await until('a code on the TV', () => has(tv, '.pair__code'))
+      await press(pc, 'Cancel', '.settings')
+      await until('it to go', async () => !(await has(tv, '.pair__code')))
+
+      if (app.join || (onPc && !other.leave)) return note('an emulator can’t call anyone, so only the computer did')
+      // A Mac waits for the TV to call. It opens while the TV is aside: here both are one computer.
+      const leaving = onPc ? other : app
+      await leaving.leave(tv)
+      if (onPc) { app.pairAs = ',here,waits'; pc = await restart() }
+      else { other.pairAs = ',here,waits'; await other.shut(pc); pc = otherPage = await other.open() }
+      await firstRun(pc)
+      await until('Home', () => has(pc, '.home .card'), 20000)
+      await press(pc, 'Settings', '.header')
+      await press(pc, 'Get from a device', '.settings')
+      await panel()
+      await leaving.comeBack(tv)
+      await send('Lane')
+      await code()
+      await field()
+      await pc.key('Escape')
+      await until('the TV to notice', async () => /was stopped on/.test(await text(tv, '.settings')))
+      // The device is under the remote's focus, ready to try again.
+      assert.equal(await tv.eval(`document.activeElement.classList.contains('line')`), true)
+      await tv.key('Enter')
+      const last = await code()
+      await field()
+      await keys(tv, [...last])
+      await until('nothing new', async () => /already has everything/.test(await text(pc, '.toast')))
+      await until('only that one to go', async () => /^Send to a device\s+Lane is on /.test((await text(tv, '.settings')).trim()))
+
+      // Put aside in the middle, the TV lets go.
+      await press(tv, 'Done', '.settings')
+      await press(pc, 'Get from a device', '.settings')
+      await panel()
+      await send('Lane')
+      await code()
+      await leaving.leave(tv)
+      await until('the code to go', async () => !(await has(pc, '.pair__code')))
+      await leaving.comeBack(tv)
+      assert.equal(await has(tv, '.source'), true, 'the panel closed')
       for (const line of otherPage.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
     } finally {
       await other.shut(otherPage).catch(() => {})
@@ -1302,11 +1602,11 @@ export const scenarios = {
       await firstRun(there)
       assert.equal(await there.eval(`!!document.activeElement.closest('.welcome__main')`), true, 'the form comes first')
       // Escape leaves the panel and not the app.
-      await press(there, 'Get from a computer')
-      await until('the panel', async () => /Waiting for the other computer/.test(await text(there, '.welcome__main')))
+      await press(there, 'Get from a device')
+      await until('the panel', async () => /Waiting for the other device/.test(await text(there, '.welcome__main')))
       await there.key('Escape')
       await until('the form again', () => has(there, '.welcome form'))
-      await press(there, 'Get from a computer')
+      await press(there, 'Get from a device')
       assert.match(await until('the way for two Windows PCs', async () => (await text(there, '.welcome__main')).match(/Let Windows PCs find this one/)?.[0]), /Let/)
       await there.shot(`target/e2e/${kind}/sending-sources-to-another-computer-waiting.png`)
 
@@ -1325,23 +1625,21 @@ export const scenarios = {
       await until('Home on the other computer', () => has(there, '.home .card'), 30000)
       assert.equal(await has(there, '.pair'), false)
       await press(there, 'Settings', '.header')
-      await until('the same source', async () => /Harbour TV[\s\S]*15 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(there, '.source')), 20000)
+      await until('the same source', async () => /Harbour TV[\s\S]*16 channels[\s\S]*Guide covers[\s\S]*2 streams at once/.test(await text(there, '.source')), 20000)
       assert.doesNotMatch(await there.eval('document.body.innerHTML'), new RegExp(KEY), 'links stay masked')
 
       // Back from the Windows PC to the Mac, with a source that is new there.
-      await press(there, 'Add source', '.settings')
-      await press(there, 'Xtream login')
-      await fill(there, 'Name', 'Lane')
-      await fill(there, 'Server address', mock.url)
-      await fill(there, 'Username', 'lane')
-      await fill(there, 'Password', 'lane-pass-789')
-      await press(there, 'Add source', 'form')
-      await until('both sources', async () => /Lane[\s\S]*3 channels/.test(await text(there, '.settings')), 20000)
+      await addLane(there, mock)
       await press(page, 'Done', '.settings')
-      await press(page, 'Get from a computer', '.settings')
-      await until('the panel', async () => /Waiting for the other computer/.test(await text(page, '.settings')))
+      await press(page, 'Get from a device', '.settings')
+      await until('the panel', async () => /Waiting for the other device/.test(await text(page, '.settings')))
       assert.doesNotMatch(await text(page, '.settings'), /Windows/, 'nothing to ask for on a Mac')
       await send(there)
+      assert.deepEqual(await ticks(there), [['Harbour TV', true], ['Lane', true]])
+      await tickOnly(there, [])
+      assert.equal(await there.eval(`document.querySelector('.choose .btn--primary').disabled`), true, 'nothing to go on with')
+      await tickOnly(there, ['Harbour TV', 'Lane'])
+      await press(there, 'Continue', '.choose')
       await code(page)
       await page.key('Escape')
       await until('the code to go', async () => !(await has(page, '.pair')))
@@ -1359,14 +1657,24 @@ export const scenarios = {
       await firstRun(page)
       await until('Home', () => has(page, '.home .card'), 20000)
       await press(page, 'Settings', '.header')
-      await press(page, 'Get from a computer', '.settings')
-      await until('the panel', async () => /Waiting for the other computer/.test(await text(page, '.settings')))
+      await press(page, 'Get from a device', '.settings')
+      await until('the panel', async () => /Waiting for the other device/.test(await text(page, '.settings')))
+      // One that is turned off waits to be asked for, and arrives turned on.
+      await press(there, 'Turn off', '.source:nth-of-type(2)')
+      await until('it to be off', async () => /Turn on/.test(await text(there, '.source:nth-of-type(2)')))
       await send(there)
+      assert.deepEqual(await ticks(there), [['Harbour TV', true], ['Lane', false]])
+      assert.match(await text(there, '.choose'), /turned off here/)
+      await there.shot(`target/e2e/${kind}/sending-sources-to-another-computer-choose.png`)
+      await tickOnly(there, ['Lane'])
+      await press(there, 'Continue', '.choose')
       await sleep(2500)
       assert.equal(await has(there, '.settings .line'), false, 'not found before it is allowed')
       await press(page, 'Let Windows PCs find this one', '.settings')
       await type(there, await code(page))
       await until('nothing new', async () => /already has everything/.test(await text(page, '.toast')))
+      assert.equal(await count(page, '.source'), 2)
+      assert.doesNotMatch(await text(page, '.settings'), /Turn on/)
       for (const line of there.logs.filter((l) => /^(exception|error)/.test(l))) assert.fail(line)
     } finally {
       await other.shut(there).catch(() => {})
@@ -1428,9 +1736,9 @@ export const scenarios = {
     const started = Date.now()
     await press(page, 'Add source')
     await until('Home', () => has(page, '.home .card'), 60000)
-    note(`100,015 channels loaded in ${Date.now() - started} ms`)
+    note(`100,016 channels loaded in ${Date.now() - started} ms`)
     await press(page, 'Channels', '.header')
-    await until('the count', async () => /100,015/.test(await text(page, '.side')))
+    await until('the count', async () => /100,016/.test(await text(page, '.side')))
     await page.eval(`(() => { const g = document.querySelector('.grid'); g.scrollTop = g.scrollHeight / 2 })()`)
     await until('cards halfway down', async () => /Bulk channel \d{5}/.test(await text(page, '.grid')))
     assert.ok((await count(page, '.grid .card')) < 80, 'only nearby cards exist')

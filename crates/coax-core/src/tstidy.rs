@@ -8,10 +8,15 @@
 //! - **Drift.** Sound and picture that arrive side by side carry clocks many
 //!   seconds apart. A player waits for sound to match the picture, for good.
 //!
-//! A stream with none of this passes through byte for byte.
+//! A stream with none of this passes through byte for byte. A source that broke
+//! off can be joined again below the player: [`Tidy::rejoin`] makes one stream
+//! of the two, so the picture pauses instead of starting over.
+//!
+//! The Android app has the same in Kotlin (`Tidy.kt`). Both have to give the
+//! answers in `tests/vectors/tidy.gz`, so a change here needs one there.
 
 /// One transport packet.
-const PACKET: usize = 188;
+pub const PACKET: usize = 188;
 const MARK: u8 = 0x47;
 /// The stream's clock ticks this often a second, and starts over at `WRAP`.
 const SECOND: i64 = 90_000;
@@ -28,6 +33,8 @@ const APART: i64 = SECOND * 3;
 const BESIDE: i64 = SECOND / 5;
 /// Nobody sees lips that are off by less.
 const NEAR: i64 = SECOND / 25;
+/// Packets to look through for a whole picture, about 4 MB, before going on without.
+const SEARCH: u32 = 22_000;
 
 /// How far `a` is ahead of `b`, on a clock that starts over.
 fn ahead(a: i64, b: i64) -> i64 {
@@ -41,16 +48,21 @@ pub struct Repairs {
     pub edges: u32,
     pub jumps: u32,
     pub drifts: u32,
+    /// Times the source was joined again.
+    pub joins: u32,
 }
 
 impl std::fmt::Display for Repairs {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "lost packet edges {}, clock jumps {}, sound and picture apart {}", self.edges, self.jumps, self.drifts)
+        write!(f, "joined again {}, lost packet edges {}, clock jumps {}, sound and picture apart {}", self.joins, self.edges, self.jumps, self.drifts)
     }
 }
 
 struct Track {
     pid: u16,
+    picture: bool,
+    /// Not heard from since the source was joined again.
+    fresh: bool,
     /// Its latest time as the source gave it, counted on past `WRAP`.
     clock: i64,
     /// Added to every time of this track.
@@ -93,11 +105,25 @@ pub struct Tidy {
     /// The latest time of any track, shifted.
     head: i64,
     repairs: Repairs,
+    /// Packets left out so far on the way to a picture that decoding can start from.
+    search: Option<u32>,
 }
 
 impl Tidy {
     pub fn repairs(&self) -> Repairs {
         self.repairs
+    }
+
+    /// What comes next is from a new connection to the same source. That starts
+    /// halfway through a picture, and usually a few seconds before the old one ended.
+    pub fn rejoin(&mut self) {
+        self.rest.clear();
+        self.repairs.joins += 1;
+        for track in &mut self.tracks {
+            track.fresh = true;
+            track.seen.clear();
+        }
+        self.search = self.tracks.iter().any(|t| t.picture).then_some(0);
     }
 
     /// Takes data as it arrives and gives back whole packets, put right.
@@ -119,9 +145,18 @@ impl Tidy {
                         at = at.max(rest.len().saturating_sub(2 * PACKET));
                         break;
                     };
-                    self.repairs.edges += 1;
+                    self.repairs.edges += u32::from(self.search.is_none());
                     at = edge;
                 }
+            }
+            if let Some(left_out) = self.search {
+                // Until the next whole picture, decoders would paint nonsense.
+                if left_out < SEARCH && !whole(&rest[at..at + PACKET]) {
+                    self.search = Some(left_out + 1);
+                    at += PACKET;
+                    continue;
+                }
+                self.search = None;
             }
             let from = out.len();
             out.extend_from_slice(&rest[at..at + PACKET]);
@@ -189,7 +224,7 @@ impl Tidy {
             self.head = if self.tracks.is_empty() { at } else { head.max(at) };
             let guessed = self.repairs.drifts > 0;
             self.tracks.iter_mut().for_each(|t| t.guessed |= guessed);
-            self.tracks.push(Track { pid, clock, shift, first: at, lag: if picture { -BESIDE } else { BESIDE }, guessed, seen: Vec::new() });
+            self.tracks.push(Track { pid, picture, fresh: false, clock, shift, first: at, lag: if picture { -BESIDE } else { BESIDE }, guessed, seen: Vec::new() });
             return shift;
         };
 
@@ -198,7 +233,9 @@ impl Tidy {
         let clock = track.clock + step;
         let same = clock + track.shift;
         let mut shift = track.shift;
-        if step > -SECOND / 2 && step < JUMP {
+        let fresh = track.fresh;
+        self.tracks[index].fresh = false;
+        if !fresh && step > -SECOND / 2 && step < JUMP {
             // It runs on. It may still trail: a piece of it was left out and
             // its clock doesn't say so.
             let others = self.tracks.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, t)| t.at()).max();
@@ -219,12 +256,21 @@ impl Tidy {
                     track.guessed = false;
                 }
             }
-        } else if (same - head).abs() >= JUMP {
+        } else if fresh || (same - head).abs() >= JUMP {
             // A jump. If another track made it already, this one follows.
-            let follow = self.tracks.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, t)| beside(t)).find(|at| (at - head).abs() < APART);
+            let follow = self.tracks.iter().enumerate().filter(|(i, t)| *i != index && !t.fresh).map(|(_, t)| beside(t)).find(|at| (at - head).abs() < APART);
+            let (at, lag) = (self.tracks[index].at(), self.tracks[index].lag);
+            let first = !self.tracks.iter().enumerate().any(|(i, t)| i != index && !t.fresh);
             let to = follow.unwrap_or_else(|| {
-                self.repairs.jumps += 1;
-                (if head - track.at() < JUMP { track.at() } else { head }) + STEP
+                if fresh && !first {
+                    // Its clock was never like the others', so its usual place is the best guess.
+                    return head - lag;
+                }
+                if fresh && same > head && same - head < SECOND / 4 {
+                    return same;
+                }
+                self.repairs.jumps += u32::from(!fresh);
+                (if !fresh && head - at < JUMP { at } else { head }) + STEP
             });
             shift = to - clock;
             let track = &mut self.tracks[index];
@@ -241,6 +287,19 @@ impl Tidy {
 /// Whether this kind of stream carries times.
 fn timed(id: u8) -> bool {
     !matches!(id, 0xbc | 0xbe | 0xbf | 0xf0..=0xf2 | 0xf8 | 0xff)
+}
+
+/// Whether a picture starts in this packet that decoding can start from.
+fn whole(packet: &[u8]) -> bool {
+    let extra = if packet[3] & 0x20 != 0 { 1 + packet[4] as usize } else { 0 };
+    let body = 4 + extra;
+    if packet[1] & 0x40 == 0 || packet[3] & 0x10 == 0 || body + 9 > PACKET || !packet[body..].starts_with(&[0, 0, 1]) || packet[body + 3] & 0xf0 != 0xe0 {
+        return false;
+    }
+    // Most sources mark it. In the others, look for what comes before one in
+    // H.264, MPEG-2 and HEVC.
+    (extra > 1 && packet[5] & 0x40 != 0)
+        || packet[body + 9..].windows(4).any(|w| w.starts_with(&[0, 0, 1]) && (w[3] & 0x9f == 7 || w[3] == 0xb3 || w[3] == 0x40))
 }
 
 fn stamp(b: &[u8]) -> i64 {
@@ -431,6 +490,109 @@ mod tests {
             // Five pieces without sound, a new start, and joining: eight sounds or so each.
             assert!(all > 300 && all - near <= 7 * 9, "joined at {joined_at}: {near} of {all}");
         }
+    }
+
+    /// Sound and picture with a whole picture every second, on the source's own clock.
+    fn joined_at(seconds: std::ops::Range<f64>, late: f64) -> Vec<u8> {
+        let mut out = Vec::new();
+        for tick in (seconds.start * 10.0) as i32..(seconds.end * 10.0) as i32 {
+            let at = f64::from(tick) / 10.0;
+            let mut picture = entry(PICTURE, at);
+            if tick % 10 == 0 {
+                picture[5] |= 0x40;
+            }
+            out.extend(picture);
+            out.extend(entry(SOUND, at - 0.2 - late));
+        }
+        out
+    }
+
+    #[test]
+    fn makes_one_stream_of_a_source_that_was_joined_again() {
+        // The new connection starts before the old one ended, after it, or on another clock.
+        for (from, late) in [(107.4, 0.0), (109.7, 0.0), (110.3, 0.0), (113.0, 0.0), (900.0, 0.0), (3.0, 0.0), (107.4, 40.0)] {
+            let mut tidy = Tidy::default();
+            let mut data = tidy.feed(&joined_at(100.0..110.0, late));
+            let before = data.len() / PACKET;
+            tidy.feed(&[MARK; 50]);
+            tidy.rejoin();
+            // Cut anywhere, as connections are.
+            data.extend(joined_at(from..from + 10.0, late)[77..].chunks(1000).flat_map(|c| tidy.feed(c)));
+            assert!(data[before * PACKET + 5] & 0x40 != 0, "{from}: goes on with a whole picture");
+            let out = times(&data);
+            let (gap, step) = judge(&out, 20);
+            assert!(gap < 0.5 && step < 1.2, "{from}, {late}: {gap} {step}");
+            assert!((trails(&out) - 0.2).abs() < 0.05, "{from}, {late}: {}", trails(&out));
+            assert!(out.len() > before + 170, "{from}: nothing more is left out");
+            assert_eq!((tidy.repairs().joins, tidy.repairs().jumps, tidy.repairs().edges), (1, 0, 0), "{from}");
+        }
+    }
+
+    #[test]
+    fn goes_on_after_joining_again_whatever_comes() {
+        // Radio has no pictures to wait for.
+        let radio = |from: f64| stream(0..5, |_| None, |t| Some(from + t));
+        let mut tidy = Tidy::default();
+        let mut data = tidy.feed(&radio(50.0));
+        tidy.rejoin();
+        data.extend(tidy.feed(&radio(52.0)));
+        assert_eq!(data.len(), radio(0.0).len() * 2);
+        assert!(times(&data).windows(2).all(|w| w[1].1 > w[0].1));
+        // A source that never marks a whole picture is let through in the end.
+        let mut tidy = Tidy::default();
+        tidy.feed(&stream(0..5, Some, Some));
+        tidy.rejoin();
+        let minute = stream(5..65, Some, Some);
+        let passed = (0..30).map(|_| tidy.feed(&minute).len()).sum::<usize>();
+        assert_eq!(passed, minute.len() * 30 - SEARCH as usize * PACKET);
+    }
+
+    /// What `Tidy.kt` is checked against: streams, how they arrive, and what comes out.
+    #[test]
+    fn answers_as_the_android_app_does() {
+        let sound = |t: f64| if t < 5.0 { Some(50.0 + t) } else if t < 10.0 { None } else { Some(45.0 + t) };
+        let good = stream(0..10, Some, Some);
+        let slipped = [&good[..PACKET * 60 + 40], &good[PACKET * 60 + 97..]].concat();
+        let wrap = WRAP as f64 / SECOND as f64 - 3.0;
+        let after = |t: f64| if t < 4.0 { t } else { t - 126.6 };
+        let cases: Vec<Vec<Vec<u8>>> = vec![
+            vec![stream(0..8, |t| Some(wrap + t), |t| Some(wrap + t - 0.3))],
+            vec![stream(0..10, |t| Some(1013.9 + t), |t| Some(938.6 + t))],
+            vec![stream(0..10, |t| Some(200.0 + after(t)), |t| Some(199.8 + after(t)))],
+            vec![stream(0..40, |t| Some(100.0 + t + 5.0 * (t / 10.0).floor()), |t| Some(100.0 + t))],
+            vec![stream(0..20, |t| Some(50.0 + t), sound)],
+            vec![slipped],
+            vec![joined_at(100.0..110.0, 40.0), joined_at(107.4..117.0, 40.0)[77..].to_vec(), joined_at(3.0..9.0, 0.0)],
+        ];
+        let mut said = Vec::new();
+        let number = |out: &mut Vec<u8>, n: usize| out.extend((n as u32).to_be_bytes());
+        number(&mut said, cases.len());
+        for parts in &cases {
+            let (mut tidy, mut out) = (Tidy::default(), Vec::new());
+            number(&mut said, parts.len());
+            for (i, part) in parts.iter().enumerate() {
+                if i > 0 {
+                    tidy.rejoin();
+                }
+                number(&mut said, part.len());
+                said.extend(part);
+                out.extend(part.chunks(1000).flat_map(|c| tidy.feed(c)));
+            }
+            number(&mut said, out.len());
+            said.extend(out);
+            let r = tidy.repairs();
+            [r.edges, r.jumps, r.drifts, r.joins].iter().for_each(|n| number(&mut said, *n as usize));
+        }
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/vectors/tidy.gz");
+        if std::env::var_os("COAX_VECTORS").is_some() {
+            use std::io::Write;
+            let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(file).unwrap(), flate2::Compression::best());
+            gz.write_all(&said).unwrap();
+            gz.finish().unwrap();
+        }
+        let mut kept = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap()), &mut kept).unwrap();
+        assert!(said == kept, "run this once with COAX_VECTORS=1, and bring Tidy.kt in line");
     }
 
     #[test]

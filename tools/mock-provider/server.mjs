@@ -10,7 +10,9 @@
 //
 // Test controls: /stats, /reset, /control?provider=harbour&elsewhere=1 (streams
 // other devices are using, &limit=8 to allow more, &ends=3 for a plan that ends in 3 days, &long for long titles, &spoil for
-// streams that arrive in a state, or &spoil=clocks or &spoil=bytes for half of that), /harbour/<key>/playlist.m3u?extra=40000 (scale).
+// streams that arrive in a state, or &spoil=clocks or &spoil=bytes for half of that, &cut to end
+// every stream that is open or &cut=quiet to stop sending, &down=3 to answer the next three
+// tries with an error, &upkeep for a source that is down for maintenance, &hiccups=4,3,6 to hold everything back for that many seconds in turn, one every 9 seconds, with &late never to make up for it, with &spare to leave the HLS form of each link working), /harbour/<key>/playlist.m3u?extra=40000 (scale).
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -26,6 +28,8 @@ const host = process.env.HOST ?? '127.0.0.1'
 const cors = !process.argv.includes('--no-cors')
 const KEY = 'demo-key-123456'
 const PASS = 'lane-pass-789'
+/** Everything is a page that says so, for everyone. */
+let upkeep = false
 
 const channels = [
   { id: 101, name: 'UK: Meridian One HD', group: 'Entertainment', art: 'highlands', category: 'Nature & Wildlife', shows: [['Wild Highlands', 'An immersive journey across the untamed ridges and lochs of the Scottish Highlands, exploring rare wildlife and ancient pine forests.', 60, 'highlands'], ['The Night Sky', 'What to look for overhead this month, from meteor showers to a rare planetary line-up.', 60, 'dusk'], ['Ridge Walkers', 'Two hikers take the long way across the country.', 90, 'ridge']] },
@@ -43,6 +47,7 @@ const channels = [
   { id: 205, name: 'Check: missing channel', group: 'Format checks', fail: 404 },
   { id: 206, name: 'Check: drops after 6 seconds', group: 'Format checks', art: 'ridge', drop: 6000 },
   { id: 207, name: 'Check: sends nothing', group: 'Format checks', silent: true },
+  { id: 208, name: 'Check: interlaced picture', group: 'Format checks', art: 'match', codec: 'halves' },
 ]
 const lane = [
   { id: 301, name: 'Quarry FM TV', group: 'Music', art: 'dusk', category: 'Music', shows: [['Quiet Hours', 'Slow music for late evenings.', 120, 'dusk']] },
@@ -50,8 +55,8 @@ const lane = [
   { id: 303, name: 'Old Pier Sport', group: 'Sport', art: 'stadium', category: 'Sports', shows: [['Pier Cup Final', 'The smallest trophy in the league, and the loudest crowd.', 120, 'stadium']] },
 ]
 const providers = {
-  harbour: { limit: 2, open: new Set(), elsewhere: 0, peak: 0, rejected: 0, total: 0, channels },
-  lane: { limit: 1, open: new Set(), elsewhere: 0, peak: 0, rejected: 0, total: 0, channels: lane },
+  harbour: { limit: 2, down: 0, open: new Set(), elsewhere: 0, peak: 0, rejected: 0, total: 0, channels },
+  lane: { limit: 1, down: 0, open: new Set(), elsewhere: 0, peak: 0, rejected: 0, total: 0, channels: lane },
 }
 
 // ---- media -----------------------------------------------------------------
@@ -60,6 +65,8 @@ const ENCODE = {
   h264: ['-c:v', 'libx264', '-preset', 'veryfast', '-profile:v', 'high', '-g', '50', '-c:a', 'aac', '-b:a', '128k'],
   ac3: ['-c:v', 'libx264', '-preset', 'veryfast', '-g', '50', '-c:a', 'ac3', '-b:a', '192k'],
   hevc: ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=50', '-c:a', 'aac'],
+  // 50 pictures a second, sent as 25 with two halves each, top first.
+  halves: ['-c:v', 'libx264', '-preset', 'veryfast', '-flags', '+ildct+ilme', '-x264-params', 'tff=1', '-b:v', '8M', '-g', '50', '-c:a', 'aac', '-b:a', '128k'],
   mpeg2: ['-c:v', 'mpeg2video', '-b:v', '5M', '-g', '12', '-c:a', 'mp2', '-b:a', '192k'],
 }
 
@@ -68,9 +75,12 @@ function clip(channel) {
   const file = join(cache, `${channel.art}-${codec}.ts`)
   if (!existsSync(file)) {
     mkdirSync(cache, { recursive: true })
+    const picture = codec === 'halves'
+      ? '[0:v]scale=1920:1080,fps=50,scroll=horizontal=0.005,tinterlace=interleave_top,format=yuv420p[v]'
+      : `[0:v]scale=2560:-2,zoompan=z='1.05+0.05*sin(on/60)':x='iw*0.05*(1+sin(on/80))':y='ih*0.03':d=1:s=1280x720:fps=25,format=yuv420p[v]`
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-framerate', '25', '-i', join(here, 'art', `${channel.art}.jpg`),
       '-f', 'lavfi', '-i', 'sine=frequency=220:sample_rate=48000',
-      '-filter_complex', `[0:v]scale=2560:-2,zoompan=z='1.05+0.05*sin(on/60)':x='iw*0.05*(1+sin(on/80))':y='ih*0.03':d=1:s=1280x720:fps=25,format=yuv420p[v];[1:a]volume=0.05[a]`,
+      '-filter_complex', `${picture};[1:a]volume=0.05[a]`,
       '-map', '[v]', '-map', '[a]', '-t', '20', ...ENCODE[codec], '-f', 'mpegts', file], { stdio: 'inherit' })
   }
   return file
@@ -107,14 +117,59 @@ function spoiler(what) {
   })
 }
 
-function play(channel, response, release, spoil) {
+/** Sends nothing for a while now and then, and then all of it at once. */
+function hiccuper(lengths) {
+  let held = null, turn = 0, letGo
+  const beat = setInterval(() => {
+    held ??= []
+    clearTimeout(letGo)
+    letGo = setTimeout(() => {
+      const all = held
+      held = null
+      if (all.length && !stream.destroyed && !stream.writableEnded) stream.push(Buffer.concat(all))
+    }, lengths[turn++ % lengths.length] * 1000)
+  }, 9000)
+  const stop = () => { clearInterval(beat); clearTimeout(letGo) }
+  const stream = new Transform({
+    transform(chunk, _, done) { if (held) { held.push(chunk); done() } else done(null, chunk) },
+    flush(done) { stop(); done() },
+    destroy(error, done) { stop(); done(error) },
+  })
+  return stream
+}
+
+/** The same, but everything after a gap stays that much later. */
+function dawdler(lengths) {
+  let late = 0, turn = 0
+  const waiting = new Set()
+  const beat = setInterval(() => { late += lengths[turn++ % lengths.length] * 1000 }, 9000)
+  const stop = () => { clearInterval(beat); waiting.forEach(clearTimeout) }
+  const stream = new Transform({
+    transform(chunk, _, done) {
+      const timer = setTimeout(() => { waiting.delete(timer); if (!stream.destroyed && !stream.writableEnded) stream.push(chunk) }, late)
+      waiting.add(timer)
+      done()
+    },
+    flush(done) { stop(); done() },
+    destroy(error, done) { stop(); done(error) },
+  })
+  return stream
+}
+
+function play(channel, response, release, { spoil, hiccups, late }, token) {
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-readrate', '1', '-readrate_initial_burst', '3', '-stream_loop', '-1', '-i', clip(channel), '-map', '0', '-c', 'copy', '-f', 'mpegts', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] })
   // Deliberately mislabelled, as real services do.
   response.writeHead(200, { 'Content-Type': 'video/mp4' })
-  if (spoil) ffmpeg.stdout.pipe(spoiler(spoil)).pipe(response)
+  if (hiccups) ffmpeg.stdout.pipe((late ? dawdler : hiccuper)(hiccups)).pipe(response)
+  else if (spoil) ffmpeg.stdout.pipe(spoiler(spoil)).pipe(response)
   else ffmpeg.stdout.pipe(response)
   const timer = channel.drop && setTimeout(() => ffmpeg.kill(), channel.drop)
   const done = () => { clearTimeout(timer); ffmpeg.kill(); release() }
+  token.cut = (how) => {
+    if (how !== 'quiet') return ffmpeg.kill()
+    ffmpeg.stdout.unpipe()
+    ffmpeg.stdout.resume()
+  }
   response.on('close', done)
 }
 
@@ -191,7 +246,7 @@ createServer((request, response) => {
     return send('application/json', JSON.stringify(Object.fromEntries(Object.entries(providers).map(([k, p]) => [k, { open: p.open.size, peak: p.peak, rejected: p.rejected, total: p.total }]))))
   }
   if (parts[0] === 'reset') {
-    for (const p of Object.values(providers)) Object.assign(p, { elsewhere: 0, spoil: false, peak: p.open.size, rejected: 0, total: 0 })
+    for (const p of Object.values(providers)) Object.assign(p, { elsewhere: 0, spoil: false, hiccups: null, late: false, down: 0, spare: false, peak: p.open.size, rejected: 0, total: 0 })
     return send('text/plain', 'ok')
   }
   if (parts[0] === 'control') {
@@ -199,6 +254,12 @@ createServer((request, response) => {
     p.elsewhere = Number(url.searchParams.get('elsewhere') ?? 0)
     p.long = url.searchParams.has('long')
     p.spoil = url.searchParams.has('spoil') && (url.searchParams.get('spoil') || 'all')
+    p.late = url.searchParams.has('late')
+    p.hiccups = url.searchParams.get('hiccups')?.split(',').map(Number)
+    p.down = Number(url.searchParams.get('down') ?? 0)
+    upkeep = url.searchParams.has('upkeep')
+    p.spare = url.searchParams.has('spare')
+    if (url.searchParams.has('cut')) p.open.forEach((stream) => stream.cut?.(url.searchParams.get('cut')))
     if (url.searchParams.has('limit')) p.limit = Number(url.searchParams.get('limit'))
     if (url.searchParams.has('ends')) p.ends = Number(url.searchParams.get('ends'))
     return send('text/plain', 'ok')
@@ -207,6 +268,7 @@ createServer((request, response) => {
     const file = join(here, 'art', parts[1].replace(/[^\w.]/g, ''))
     return existsSync(file) ? send('image/jpeg', readFileSync(file)) : deny(404, 'no art')
   }
+  if (upkeep) return send('text/html', '<!DOCTYPE html><title>Maintenance in Progress</title><h1>We’ll be right back</h1>', 503)
   if (parts[0] === 'logo') {
     const channel = [...channels, ...lane].find((c) => `${c.id}.svg` === parts[1])
     return channel ? send('image/svg+xml', svg(channel)) : deny(404, 'no logo')
@@ -243,6 +305,14 @@ createServer((request, response) => {
     }
     return wait()
   }
+  // The other form of a link, as most services offer it.
+  if (parts[0] === 'live' && parts[1] === 'harbour' && parts[3]?.endsWith('.m3u8')) {
+    const p = providers.harbour
+    if (parts[2] !== KEY) return deny(403, 'Invalid login')
+    if (p.down > 0 && !p.spare) { p.down--; return deny(503, 'Try later') }
+    response.writeHead(302, { Location: `${base}/hls/harbour/${KEY}/204/index.m3u8` })
+    return response.end()
+  }
   const provider = providers[parts[0]]
   if (provider && parts.length === 3) {
     if (parts[1] !== (parts[0] === 'lane' ? PASS : KEY)) return deny(403, 'Invalid login')
@@ -251,6 +321,7 @@ createServer((request, response) => {
       response.writeHead(302, { Location: `${base}${url.pathname}?edge=1` })
       return response.end()
     }
+    if (provider.down > 0) { provider.down--; return deny(503, 'Try later') }
     const channel = provider.channels.find((c) => c.id === Number(parts[2]))
     if (!channel || channel.fail) return deny(channel?.fail ?? 404, 'No such stream')
     if (provider.open.size + provider.elsewhere >= provider.limit) {
@@ -267,7 +338,7 @@ createServer((request, response) => {
       response.flushHeaders()
       return response.on('close', release)
     }
-    return play(channel, response, release, provider.spoil)
+    return play(channel, response, release, provider, token)
   }
   deny(404, 'Not found')
 }).listen(port, host, () => {

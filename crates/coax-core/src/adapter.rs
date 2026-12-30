@@ -37,6 +37,10 @@ pub trait SourceAdapter: Sync {
     fn streams(&self, url: &str, format: StreamFormat) -> Vec<String> {
         account_streams(url, format)
     }
+    /// Links to turn to when one that worked stops answering.
+    fn spares(&self, url: &str, format: StreamFormat) -> Vec<String> {
+        if format == StreamFormat::Auto { account_streams(url, StreamFormat::Hls).into_iter().filter(|link| link != url).collect() } else { Vec::new() }
+    }
     fn validate(&self, settings: &Settings) -> Result<(), String> {
         for field in self.fields() {
             let value = settings.get(field.key).map(|v| v.trim()).unwrap_or("");

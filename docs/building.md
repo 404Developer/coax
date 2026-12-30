@@ -81,6 +81,7 @@ real connection limits:
 ```
 npm run test:core                      # playlist and guide parsing, matching, secrets
 npm test                               # connection limits, playback decisions, remote keys
+node tools/android.mjs testDebugUnitTest # Android's own stream repair against the core's
 npx tsc --noEmit
 npm run test:e2e -- windows            # drives the real app: windows, mac, android, webos or web
 npm run test:e2e -- android previews   # one scenario

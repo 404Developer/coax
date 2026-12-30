@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Display
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -39,9 +40,9 @@ class MainActivity : Activity() {
         root.addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
 
-        players = Players(root, web) { id, type, data ->
+        players = Players(root, web, { id, type, data ->
             web.evaluateJavascript("window.coaxPlayerEvent && coaxPlayerEvent($id, '$type', ${org.json.JSONObject.quote(data)})", null)
-        }
+        }, ::tune)
         val name = Settings.Global.getString(contentResolver, "device_name") ?: Build.MODEL
         pairing = Pairing(name) { caller, type, line ->
             runOnUiThread { web.evaluateJavascript("window.coaxPairEvent && coaxPairEvent($caller, '$type', ${org.json.JSONObject.quote(line)})", null) }
@@ -107,11 +108,19 @@ class MainActivity : Activity() {
         return true
     }
 
+    /** Sets the screen to a channel's rate of pictures, or back to the TV's own choice. */
+    private fun tune(pictures: Float?) {
+        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay ?: return
+        fun Display.Mode.plain() = Rate.Mode(modeId, physicalWidth, physicalHeight, refreshRate)
+        val wanted = if (pictures == null) 0 else Rate.pick(display.supportedModes.map { it.plain() }, display.mode.plain(), pictures)?.id ?: return
+        if (window.attributes.preferredDisplayModeId != wanted) window.attributes = window.attributes.apply { preferredDisplayModeId = wanted }
+    }
+
     /** The page asks for this while it is on screen. */
-    fun listen(on: Boolean) {
+    fun listen(on: Boolean, giving: Boolean = false) {
         if (on && !isDestroyed) {
             hearing.acquire()
-            pairing.start()
+            pairing.start(giving)
         } else {
             pairing.stop()
             if (hearing.isHeld) hearing.release()

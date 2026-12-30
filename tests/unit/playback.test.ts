@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Cushion, Silence } from '../../ui/src/playback/cushion'
 import { ConnectionLedger, type Role, type SourceLimits } from '../../ui/src/playback/ledger'
 import { PlaybackManager, type Backend, type Media, type MediaEvents } from '../../ui/src/playback/manager'
 import { split } from '../../ui/src/playback/wall'
@@ -36,6 +37,9 @@ class FakeProvider implements Pick<Engine, 'open' | 'close'> {
   }
 }
 
+/** Last pictures on screen, by the stream they came from. */
+let stills: Set<string>
+
 class FakeBackend implements Backend {
   decoders = 9
   converts = true
@@ -47,6 +51,12 @@ class FakeBackend implements Backend {
     const media = {
       calls, attach: (_: unknown, layout: string) => note('attach')(layout), sound: note('sound'), play: note('play'),
       pause: note('pause'), seek: note('seek'), live: note('live'), select: note('select'), close: note('close'),
+      stats: () => ({ player: 'fake' }),
+      still: () => {
+        note('still')()
+        stills.add(stream.token)
+        return { attach: note('attach still'), close: () => stills.delete(stream.token) }
+      },
     } as unknown as Media & { calls: string[] }
     this.opened.push({ stream, role, events, media })
     setTimeout(() => events.playing(), this.startMs)
@@ -74,6 +84,7 @@ beforeEach(() => {
   limits = { max: 2, reserved: 0, previews: true }
   provider = new FakeProvider()
   backend = new FakeBackend()
+  stills = new Set()
   build()
 })
 
@@ -183,19 +194,13 @@ describe('main player', () => {
     vi.useRealTimers()
   })
 
-  it('reconnects after a dropped stream and gives up eventually', async () => {
+  it('gives up on a channel that never starts', async () => {
     vi.useFakeTimers()
-    void manager.play(a)
-    await vi.advanceTimersByTimeAsync(50)
-    backend.opened[0].events.failed(new StreamFailure('server', 'dropped'))
-    expect(manager.main.phase).toBe('retrying')
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(manager.main.phase).toBe('playing')
     provider.fail = () => new StreamFailure('server', 'down')
-    backend.opened[1].events.failed(new StreamFailure('server', 'dropped'))
+    void manager.play(a)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(manager.main.phase).toBe('failed')
-    vi.useRealTimers()
+    expect(provider.total).toBe(5)
   })
 
   it('asks for conversion when the format is refused, once', async () => {
@@ -239,6 +244,163 @@ describe('main player', () => {
     await settle(150)
     expect(manager.main).toMatchObject({ channel: 'b', phase: 'playing' })
     expect([...provider.live.values()]).toEqual(['b'])
+  })
+})
+
+describe('a channel that breaks off', () => {
+  const broke = (kind: StreamFailure['kind'] = 'server') => new StreamFailure(kind, 'dropped')
+  const latest = () => backend.opened[backend.opened.length - 1]
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    void manager.play(a)
+    await vi.advanceTimersByTimeAsync(50)
+  })
+
+  it('keeps its last picture up until it is back', async () => {
+    manager.attach(1, host, 'cover')
+    latest().events.failed(broke())
+    expect(manager.main.phase).toBe('retrying')
+    expect([...stills]).toEqual(['a#1'])
+    await vi.advanceTimersByTimeAsync(2000)
+    // Taken before the player closed, and shown where that was.
+    const { calls } = backend.opened[0].media
+    expect(calls.indexOf('still')).toBeLessThan(calls.indexOf('close'))
+    expect(calls.some((c) => c.startsWith('attach still'))).toBe(true)
+    expect(manager.main.phase).toBe('playing')
+    expect(stills.size).toBe(0)
+    expect(provider.peak).toBe(1)
+    expect((await manager.info())?.reconnects).toBe(1)
+  })
+
+  it('takes the picture down when the viewer moves on, or after half a minute', async () => {
+    latest().events.failed(broke())
+    void manager.play(b)
+    expect(stills.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(1000)
+    provider.fail = () => broke()
+    latest().events.failed(broke())
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(stills.size).toBe(1)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(stills.size).toBe(0)
+    void manager.stop()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(provider.live.size).toBe(0)
+    expect(manager.main.phase).toBe('idle')
+  })
+
+  it('keeps trying, less and less often, until it is back', async () => {
+    const asked: (boolean | undefined)[] = []
+    provider.fail = (_, options) => { asked.push(options.spare); return broke() }
+    latest().events.failed(broke())
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(manager.main).toMatchObject({ phase: 'retrying', away: false })
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    expect(manager.main).toMatchObject({ phase: 'retrying', away: true })
+    expect(provider.total).toBeLessThan(30)
+    // Every other time by another form of the link, but not at first.
+    expect(asked.slice(0, 6)).toEqual([false, false, true, false, true, false])
+    provider.fail = () => null
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(manager.main).toMatchObject({ phase: 'playing', away: false })
+  })
+
+  it('waits longer when it keeps breaking off at once, and starts over once it has settled', async () => {
+    const pauses: number[] = []
+    for (const lasts of [100, 100, 100, 20_000, 100]) {
+      await vi.advanceTimersByTimeAsync(lasts)
+      const { total } = provider
+      const from = Date.now()
+      latest().events.failed(broke())
+      while (provider.total === total) await vi.advanceTimersByTimeAsync(100)
+      pauses.push(Math.round((Date.now() - from) / 500) / 2)
+      await vi.advanceTimersByTimeAsync(20)
+    }
+    expect(pauses).toEqual([1, 2.5, 5, 1, 2.5])
+  })
+
+  it('asks a source that refuses only once more', async () => {
+    provider.fail = () => broke('limit')
+    latest().events.failed(broke())
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(manager.main).toMatchObject({ phase: 'failed', error: { kind: 'limit' } })
+    expect(provider.total).toBe(3)
+    expect(stills.size).toBe(0)
+  })
+
+  it('stops at once when the login is refused', async () => {
+    provider.fail = () => broke('auth')
+    latest().events.failed(broke())
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(manager.main.error?.kind).toBe('auth')
+    expect(provider.total).toBe(2)
+  })
+
+  it('goes on at once when the network is back', async () => {
+    provider.fail = () => broke('offline')
+    latest().events.failed(broke('offline'))
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(manager.main.phase).toBe('retrying')
+    provider.fail = () => null
+    manager.online()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(manager.main.phase).toBe('playing')
+    // Also for one that had been given up on.
+    provider.fail = () => broke('offline')
+    void manager.play(b)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(manager.main).toMatchObject({ phase: 'failed', error: { kind: 'offline' } })
+    provider.fail = () => null
+    manager.online()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(manager.main).toMatchObject({ channel: 'b', phase: 'playing', error: null })
+  })
+
+  it('counts how often it ran dry, but not a pause', async () => {
+    const { events } = latest()
+    events.state({ buffering: true })
+    events.state({ buffering: true })
+    events.state({ buffering: false })
+    events.state({ paused: true })
+    events.state({ buffering: true })
+    expect((await manager.info())?.dries).toBe(1)
+  })
+})
+
+describe('the cushion', () => {
+  it('grows each time a channel runs dry, and shrinks when that stays away', () => {
+    let at = 0
+    const make = () => new Cushion('bumpy', () => at)
+    expect(make().size).toBe(0)
+    const sizes = Array.from({ length: 6 }, () => { make().dry(); return make().size })
+    expect(sizes).toEqual([2, 4, 6, 8, 8, 8])
+    at += 25 * 60_000
+    expect(make().size).toBe(4)
+    make().dry()
+    expect(make().size).toBe(6)
+    at += 60 * 60_000
+    expect(make().size).toBe(0)
+    expect(new Cushion('calm', () => at).size).toBe(0)
+  })
+
+  it('covers the longest silence of the source, before it ever runs dry', () => {
+    let at = 0
+    const cushion = new Cushion('quiet', () => at)
+    // As data normally comes: nothing to prepare for.
+    cushion.silence(0.6)
+    expect(cushion.size).toBe(0)
+    cushion.silence(4.2)
+    expect(cushion.size).toBe(5)
+    cushion.silence(2)
+    expect(cushion.size).toBe(5)
+    cushion.dry()
+    expect(cushion.size).toBe(5)
+    cushion.silence(40)
+    expect(cushion.size).toBe(10)
+    at += 11 * 60_000
+    expect(cushion.size).toBe(0)
+    const silence = new Silence()
+    expect([[5, 0], [6, 500], [6, 1000], [6, 3500], [7, 4000], [8, 4500]].map(([end, now]) => silence.ended(end, now))).toEqual([0, 0.5, 0, 0, 3.5, 0.5])
   })
 })
 

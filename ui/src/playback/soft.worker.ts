@@ -4,7 +4,8 @@
 import { Demux, type Picture, type Sound } from './ts'
 
 export type Order =
-  | { open: string; canvas: OffscreenCanvas }
+  | { open: string; canvas: OffscreenCanvas; reserve: number }
+  | { reserve: number }
   | { width: number }
   | { audible: boolean }
   | { paused: boolean }
@@ -17,6 +18,7 @@ export type Report =
   | { broken: string }
   | { ended: true }
   | { first: true }
+  | { ranDry: true }
   | { clock: Clock }
   | { silent: boolean }
   | { sound: Float32Array[]; rate: number; pts: number; turn: number }
@@ -26,8 +28,9 @@ export type Report =
 const now = () => performance.timeOrigin + performance.now()
 
 const RESERVE = 1
-const RESERVE_AFTER_DRY = 2
-const GATHER_MS = 4000
+const GATHER_MS = 6000
+/** Seconds to stop for at most, however much would be nice to have. */
+const GATHER = 4
 /** What is waiting to be decoded, before the source is asked to hold on. */
 const MOST_SECONDS = 20
 const MOST_BYTES = 40e6
@@ -193,7 +196,8 @@ function tick() {
   } else if (!frames.length && t - shown > 0.3) {
     // Nothing left to show: save up before going on, so it doesn't stop all the time.
     gathering = now()
-    reserve = RESERVE_AFTER_DRY
+    // The page answers with how much to save up this time.
+    say({ ranDry: true })
     setClock(shown, false)
   }
 }
@@ -300,6 +304,7 @@ self.onmessage = ({ data: order }: MessageEvent<Order>) => {
   if ('open' in order) {
     canvas = order.canvas
     paint = withGraphics() ?? plainly()
+    reserve = Math.max(RESERVE, Math.min(order.reserve, GATHER))
     void receive(order.open)
     let last = 0
     const run = () => { last = now(); tick() }
@@ -311,6 +316,8 @@ self.onmessage = ({ data: order }: MessageEvent<Order>) => {
       const t = drawn ? time() : 0
       say({ pts: t, newest: drawn ? newest : 0, drawn, dropped, ...size, dry: !!gathering })
     }, 500)
+  } else if ('reserve' in order) {
+    reserve = Math.max(RESERVE, Math.min(order.reserve, GATHER))
   } else if ('width' in order) {
     room = Math.max(320, Math.min(1280, order.width))
   } else if ('audible' in order) {

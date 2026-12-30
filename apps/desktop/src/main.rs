@@ -73,6 +73,11 @@ async fn open_stream(host: Shared<'_>, channel: String, request: u64, options: p
 }
 
 #[tauri::command]
+fn stream_facts(host: Shared<'_>, token: String) -> Option<proxy::Facts> {
+    proxy::facts(&host, &token)
+}
+
+#[tauri::command]
 fn cancel_open(host: Shared<'_>, request: u64) {
     lock(&host.opening).entry(request).or_default().cancel();
 }
@@ -94,8 +99,8 @@ async fn pair_connect(app: AppHandle, host: Shared<'_>, pairing: State<'_, Arc<P
 }
 
 #[tauri::command]
-async fn pair_send(pairing: State<'_, Arc<Pairing>>, code: String) -> Result<Vec<String>, pair::Problem> {
-    pairing.send(code).await
+async fn pair_send(pairing: State<'_, Arc<Pairing>>, code: String, sources: Vec<String>) -> Result<Vec<String>, pair::Problem> {
+    pairing.send(code, sources).await
 }
 
 #[tauri::command]
@@ -193,7 +198,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop,
+            ready, call, refresh, open_stream, stream_facts, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop,
             receive_listen, receive_rest, receive_say, receive_hang_up, pip_enter, pip_leave, update_check, update_install
         ])
         .run(context)

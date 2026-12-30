@@ -7,6 +7,7 @@ import { ConnectionLedger } from './playback/ledger'
 import { PlaybackManager, type Layout, type MainState, type PreviewState, type TileState } from './playback/manager'
 import { StreamFailure } from './engine/types'
 import { listed } from './format'
+import { latest } from './latest'
 import { PairDesk, type Arrival, type CallerLine, type Code } from './pair'
 
 export type ViewName = 'home' | 'guide' | 'channels' | 'search' | 'saved' | 'settings'
@@ -17,7 +18,7 @@ export let player: PlaybackManager
 
 const [state, setState] = createStore<AppState>({
   providers: [], adapters: [], favourites: [], recents: [], lock: { pin: false, open: false, on: [] },
-  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true, sleepAfterMin: 0, explainConversion: false },
+  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true, sleepAfterMin: 0, explainConversion: false, playbackInfo: false, matchRate: false },
 })
 const [main, setMain] = createStore<MainState>({} as MainState)
 const [preview, setPreview] = createStore<PreviewState>({ channel: null, playing: false, refusal: null })
@@ -77,11 +78,15 @@ export async function start(loaded: Platform) {
     const name = state.providers.find((p) => p.id === id)?.name ?? 'This source'
     say(`${name} is in use on another device. Previews are paused for a few minutes.`)
   }
+  window.addEventListener('online', () => player.online())
   player.onchange()
   await reload()
   if (loaded.callers) {
     const own = answerCallers(loaded.callers)
-    document.addEventListener('visibilitychange', () => (document.hidden ? own.stop() : own.start()))
+    let giving = false
+    const attend = () => (document.hidden || giving ? own.stop() : own.start())
+    document.addEventListener('visibilitychange', attend)
+    whileGiving = (on) => { giving = on; attend() }
   }
   setInterval(() => setClock(now()), 5000)
   setInterval(() => void refreshStale(), 60_000)
@@ -91,16 +96,16 @@ export async function start(loaded: Platform) {
   setInterval(look, 24 * 60 * 60_000)
 }
 
-export async function reload() {
-  const next = await call<AppState>('state')
+export const reload = latest(() => call<AppState>('state'), (next) => {
   batch(() => {
     setState(reconcile(next))
     setRevision((n) => n + 1)
   })
+  platform.matchRate?.(next.prefs.matchRate)
   if (!player) return
   player.previewSound = next.prefs.previewSound
   player.sound(next.prefs.volume, muted())
-}
+})
 
 export function say(message: string) {
   setToast(message)
@@ -286,13 +291,15 @@ export async function openCategory(category: Category): Promise<Category | null>
   return all.find((c) => (category.whole ? c.provider === category.provider && !c.hidden : c.id === category.id)) ?? null
 }
 
-// ---- pairing with a computer -------------------------------------------------
+// ---- pairing with another device ---------------------------------------------
 
-/** The code to show while a computer is sending its sources here. */
+/** The code to show while another device is sending its sources here. */
 export const [pairCode, setPairCode] = createSignal<Code | null>(null)
-/** Sources a computer has just sent. */
+/** Sources another device has just sent. */
 export const [arrival, setArrival] = createSignal<{ sources: Arrival[]; computer: string } | null>(null)
 let desk: PairDesk | undefined
+/** A TV that looks for devices can't be found meanwhile, or it would find itself. */
+export let whileGiving = (_on: boolean) => {}
 export const dismissPairing = () => desk?.dismiss()
 
 /** A TV does this all the time, a computer while the viewer asks for sources. */
@@ -308,7 +315,13 @@ export function answerCallers(line: CallerLine) {
 export function loadArrived({ sources, computer }: { sources: Arrival[]; computer: string }) {
   const changed = sources.filter((s) => s.playlistChanged || s.guideChanged)
   say(changed.length ? `Got ${listed(changed.map((s) => s.name))} from ${computer}. Channels are loading.` : `This ${platform.tv ? 'TV' : 'computer'} already has everything from ${computer}.`)
-  for (const s of changed) void refresh(s.id, { playlist: s.playlistChanged, guide: s.guideChanged }).catch(() => {})
+  void load(changed)
+}
+
+/** Every source's channels come before any guide: TVs load one thing at a time, and a guide can take minutes. */
+async function load(sources: Arrival[]) {
+  const done = await Promise.all(sources.map((s) => !s.playlistChanged || refresh(s.id, { playlist: true, guide: false }).then(() => true, () => false)))
+  for (const [i, s] of sources.entries()) if (done[i] && s.guideChanged) void refresh(s.id, { playlist: false, guide: true }).catch(() => {})
 }
 
 // ---- playback --------------------------------------------------------------

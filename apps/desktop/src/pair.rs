@@ -1,4 +1,5 @@
 //! Hands this computer's sources to a TV or another computer on the network.
+//! TVs do the same with `Giver` in `ui/src/pair.ts`.
 //!
 //! What is said, one JSON object per line (see `coax_core::pair`):
 //!
@@ -14,7 +15,7 @@
 
 use crate::host::{lock, Host};
 use crate::near::{self, Device, GIVING, PATIENCE, WANTING};
-use coax_core::pair::{digits, Answer, RANDOM};
+use coax_core::pair::RANDOM;
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -35,7 +36,6 @@ const MOST_DEVICES: usize = 50;
 
 const GONE: &str = "The other device closed the connection.";
 const LOST: &str = "Coax couldn’t reach the other device. Check that Coax is still open on it.";
-const NONSENSE: &str = "The other device’s answer made no sense.";
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -58,8 +58,15 @@ impl From<&str> for Problem {
     }
 }
 
+impl From<String> for Problem {
+    fn from(message: String) -> Self {
+        Self { wrong: false, message }
+    }
+}
+
 type Outcome = Result<Vec<String>, Problem>;
-type Typed = (String, oneshot::Sender<Outcome>);
+/// A code and the sources that were chosen to go with it.
+type Typed = (String, Vec<String>, oneshot::Sender<Outcome>);
 type Line = Framed<TcpStream, LinesCodec>;
 
 /// The ways to a device. There can be both.
@@ -184,11 +191,11 @@ impl Pairing {
         Ok(())
     }
 
-    /// Sends the sources, locked with the code from the device's screen.
-    pub async fn send(&self, code: String) -> Outcome {
+    /// Sends these sources, locked with the code from the device's screen.
+    pub async fn send(&self, code: String, sources: Vec<String>) -> Outcome {
         let codes = lock(&self.talk).as_ref().map(|(_, codes)| codes.clone()).ok_or(GONE)?;
         let (tell, told) = oneshot::channel();
-        codes.send((code, tell)).await.map_err(|_| GONE)?;
+        codes.send((code, sources, tell)).await.map_err(|_| GONE)?;
         told.await.map_err(|_| GONE)?
     }
 }
@@ -209,7 +216,7 @@ async fn hear(line: &mut Line) -> Option<Value> {
 
 fn refusal(said: &Value) -> &'static str {
     match said["refused"].as_str() {
-        Some("busy") => "Another computer is already sending to that device.",
+        Some("busy") => "Another device is already sending to that one.",
         Some("locked") => "There were too many wrong codes. Try again in ten minutes.",
         _ => GONE,
     }
@@ -218,7 +225,7 @@ fn refusal(said: &Value) -> &'static str {
 /// Runs until the sources have arrived or the other side hangs up.
 async fn converse(mut line: Line, mut offer: String, mut typed: mpsc::Receiver<Typed>, host: &Host) {
     loop {
-        let (code, tell) = tokio::select! {
+        let (code, sources, tell) = tokio::select! {
             // Nothing is due from the other side now, so this is the end of the line.
             _ = hear(&mut line) => return,
             next = typed.recv() => match next {
@@ -226,7 +233,7 @@ async fn converse(mut line: Line, mut offer: String, mut typed: mpsc::Receiver<T
                 None => return,
             },
         };
-        let outcome = attempt(&mut line, &mut offer, &code, host).await;
+        let outcome = attempt(&mut line, &mut offer, &code, &sources, host).await;
         let again = matches!(&outcome, Err(problem) if problem.wrong);
         let _ = tell.send(outcome);
         if !again {
@@ -235,22 +242,16 @@ async fn converse(mut line: Line, mut offer: String, mut typed: mpsc::Receiver<T
     }
 }
 
-async fn attempt(line: &mut Line, offer: &mut String, code: &str, host: &Host) -> Outcome {
+async fn attempt(line: &mut Line, offer: &mut String, code: &str, chosen: &[String], host: &Host) -> Outcome {
     let mut random = [0; RANDOM];
     getrandom::fill(&mut random).map_err(|_| "The system didn’t provide random numbers.")?;
-    let sources = lock(&host.core).share();
-    let answer = Answer::new(&digits(code), offer, &sources, &random).ok_or(NONSENSE)?;
-    say(line, json!({ "answer": answer.message, "sealed": answer.sealed })).await.ok_or(GONE)?;
+    let (answer, sealed) = lock(&host.core).give(code, offer, chosen, &random)?;
+    say(line, json!({ "answer": answer, "sealed": sealed })).await.ok_or(GONE)?;
     let said = timeout(PATIENCE, hear(line)).await.ok().flatten().ok_or(GONE)?;
     if let Some(next) = said["offer"].as_str() {
         *offer = next.into();
         return Err(Problem { wrong: true, message: "That isn’t the code on the other screen. It shows a new one now.".into() });
     }
-    // Only a device that showed the code can have written this.
-    let sealed = said["done"].as_str().ok_or_else(|| refusal(&said))?;
-    let reply: Value = answer.open(sealed).and_then(|data| serde_json::from_slice(&data).ok()).ok_or(NONSENSE)?;
-    if let Some(error) = reply["error"].as_str() {
-        return Err(Problem { wrong: false, message: format!("The other device couldn’t use the sources: {error}") });
-    }
-    Ok(reply["sources"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect())
+    let done = said["done"].as_str().ok_or_else(|| refusal(&said))?;
+    Ok(lock(&host.core).given(done)?)
 }

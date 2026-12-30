@@ -118,6 +118,10 @@ export interface Prefs {
   sleepAfterMin: number
   /** Say why a channel had to be converted, not only that it was. */
   explainConversion: boolean
+  /** Show how well a channel plays, on top of it. */
+  playbackInfo: boolean
+  /** Android TV: set the screen to the channel's own rate of pictures. */
+  matchRate: boolean
 }
 
 export interface AppState {
@@ -159,6 +163,17 @@ export class StreamFailure extends Error {
   }
 }
 
+/** What whoever fetches the stream knows about it. */
+export interface Facts {
+  /** As in "H.264 video, AAC sound". */
+  formats?: string
+  picture?: { width: number; height: number; fields: 'topFirst' | 'bottomFirst' | null } | null
+  /** Times the source broke off and was joined again below the player. */
+  joins: number
+  /** Things put right in the stream on the way. */
+  repairs?: number
+}
+
 /** What a player needs to start. Private links appear only on the TV apps. */
 export interface OpenedStream {
   token: string
@@ -168,13 +183,16 @@ export interface OpenedStream {
   othersOpen: boolean
   headers?: Record<string, string>
   /** What the source answered, for players that only say that they failed. */
-  status?(): Promise<number>
+  status?(): Promise<{ status: number; said: string }>
   /** Shown in the player when the stream had to be converted. */
   converted?: string
   /** Why, in a sentence or two. */
   why?: string
   /** The host read the formats and this player decodes them, so a slow start is the source's doing. */
   known?: boolean
+  /** Which channel it is, for what is remembered about one. */
+  channel?: string
+  facts?(): Promise<Facts | null>
 }
 
 export interface OpenOptions {
@@ -186,6 +204,8 @@ export interface OpenOptions {
   attempt?: number
   /** Which of them to try first. */
   first?: number
+  /** Reconnecting to the usual link failed: try another form of it. */
+  spare?: boolean
   /** Whether this app already has other streams open on the source. */
   othersOpen: boolean
 }

@@ -58,9 +58,35 @@ class Bridge(private val activity: MainActivity, private val players: Players, p
     @JavascriptInterface
     fun close(id: Int) = ui { players.close(id) }
 
-    /** Whether computers on the network may find this TV. */
+    /** Closes it, and leaves the last picture up until [drop]. */
+    @JavascriptInterface
+    fun hold(id: Int) = ui { players.hold(id) }
+
+    @JavascriptInterface
+    fun drop(id: Int) = ui { players.drop(id) }
+
+    /** Milliseconds a channel should have in hand after it ran dry. */
+    @JavascriptInterface
+    fun cushion(id: Int, most: Int) = ui { players[id]?.cushion(most) }
+
+    /** Whether the screen follows the channel's own rate of pictures. */
+    @JavascriptInterface
+    fun match(on: Boolean) = ui { players.matching = on }
+
+    /** Whether other devices may find this TV, to give it their sources. */
     @JavascriptInterface
     fun pairing(on: Boolean) = ui { activity.listen(on) }
+
+    /** Looks for devices to give this TV's sources to. `pairing(false)` ends that, too. */
+    @JavascriptInterface
+    fun giving() = ui { activity.listen(true, giving = true) }
+
+    /** What other devices call this TV. */
+    @JavascriptInterface
+    fun deviceName() = pairing.name
+
+    @JavascriptInterface
+    fun pairOpen(caller: Int, address: String, port: Int) = pairing.open(caller, address, port)
 
     @JavascriptInterface
     fun pairSend(caller: Int, line: String) = pairing.send(caller, line)

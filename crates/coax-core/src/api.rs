@@ -8,7 +8,7 @@ use crate::config::{Config, Prefs, Provider, Status};
 use crate::guide::{Genre, Guide, Programme};
 use crate::lock::{Check, Pin};
 use crate::matcher::{self, Wanted, NONE};
-use crate::pair::{self, Offer};
+use crate::pair::{self, Offer, RANDOM};
 use crate::{failure, names, redact};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -47,11 +47,14 @@ pub struct Core {
     dirty: bool,
     /// The code on screen while a computer is sending its sources.
     offer: Option<Offer>,
+    /// The other side of that: what was sent, until the device replies.
+    answer: Option<pair::Answer>,
     /// The PIN was given. Never saved, so every start is locked.
     open: bool,
 }
 
 const SHUT: &str = "Type your PIN first.";
+const NONSENSE: &str = "The other device’s answer made no sense.";
 
 /// A channel address: source id plus stable channel key, as `source:hexkey`.
 type Spot<'a> = (&'a str, &'a Source, usize);
@@ -75,6 +78,8 @@ pub struct StreamInfo {
     pub channel: String,
     pub name: String,
     pub urls: Vec<String>,
+    /// Other forms of the link, for when the usual one has stopped working.
+    pub spares: Vec<String>,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     /// 0 means the source has no limit.
@@ -120,6 +125,11 @@ fn programme_json(guide: &Guide, p: &Programme) -> Value {
 
 fn arg<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
     params.get(key).and_then(Value::as_str).ok_or_else(|| format!("Missing \"{key}\"."))
+}
+
+/// The host's random bytes for pairing.
+fn drawn(params: &Value) -> Result<[u8; RANDOM], String> {
+    pair::unhex(arg(params, "random")?).and_then(|r| r.try_into().ok()).ok_or_else(|| "Pairing needs random numbers.".into())
 }
 
 fn number(params: &Value, key: &str, default: u32) -> u32 {
@@ -259,17 +269,42 @@ impl Core {
             channel: id.to_string(),
             name: channel.title.to_string(),
             urls: Self::adapter(provider)?.streams(&channel.url, provider.stream_format),
+            spares: Self::adapter(provider)?.spares(&channel.url, provider.stream_format),
             user_agent: channel.user_agent.as_deref().map(str::to_string).or(own_agent),
             referer: channel.referer.as_deref().map(str::to_string),
             max_connections: provider.max_connections,
         })
     }
 
-    /// Every source in use with its private links, for a device being paired.
-    /// Locks stay here, so whatever has one needs the PIN to go.
-    pub fn share(&self) -> Vec<u8> {
-        let sources: Vec<&Provider> = self.config.providers.iter().filter(|p| p.enabled && !(self.shut() && self.guarded(&p.id))).collect();
-        json!({ "sources": sources }).to_string().into_bytes()
+    /// The chosen sources with their private links, for a device being paired,
+    /// or `None` if nothing is left of them. One that is turned off here arrives
+    /// turned on, as somebody asked for it. Locks stay here, so whatever has one
+    /// needs the PIN to go.
+    pub fn share(&self, chosen: &[String]) -> Option<Vec<u8>> {
+        let going = self.config.providers.iter().filter(|p| chosen.contains(&p.id) && !(self.shut() && self.guarded(&p.id)));
+        let sources: Vec<Provider> = going.map(|p| Provider { enabled: true, ..p.clone() }).collect();
+        (!sources.is_empty()).then(|| json!({ "sources": sources }).to_string().into_bytes())
+    }
+
+    /// Locks the chosen sources with the code another device shows. Returns the
+    /// `answer` and `sealed` to send there.
+    pub fn give(&mut self, code: &str, offer: &str, chosen: &[String], random: &[u8; RANDOM]) -> Result<(String, String), String> {
+        let sources = self.share(chosen).ok_or("Those sources are locked again. Start over and type your PIN.")?;
+        let mut answer = pair::Answer::new(&pair::digits(code), offer, &sources, random).ok_or(NONSENSE)?;
+        let said = (std::mem::take(&mut answer.message), std::mem::take(&mut answer.sealed));
+        self.answer = Some(answer);
+        Ok(said)
+    }
+
+    /// Reads the reply to [`Core::give`]: the names of the sources that device
+    /// has now. Only one that showed the code can have written it.
+    pub fn given(&mut self, done: &str) -> Result<Vec<String>, String> {
+        let answer = self.answer.take().ok_or(NONSENSE)?;
+        let reply: Value = answer.open(done).and_then(|data| serde_json::from_slice(&data).ok()).ok_or(NONSENSE)?;
+        if let Some(error) = reply["error"].as_str() {
+            return Err(format!("The other device couldn’t use the sources: {error}"));
+        }
+        Ok(reply["sources"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect())
     }
 
     /// Takes over what [`Core::share`] made on another device. Sources keep
@@ -277,7 +312,10 @@ impl Core {
     pub fn receive(&mut self, data: &[u8], now: u32) -> Reply {
         let shared: Value = serde_json::from_slice(data).map_err(|_| "The sources could not be read.".to_string())?;
         let (mut saved, mut problem) = (Vec::new(), None);
-        for source in shared["sources"].as_array().into_iter().flatten().take(50) {
+        let arrived: Vec<&Value> = shared["sources"].as_array().into_iter().flatten().take(50).collect();
+        // Two of them can have the same link, so none is taken for another one.
+        let mut theirs: FxHashSet<String> = arrived.iter().filter_map(|s| s["id"].as_str().map(str::to_string)).collect();
+        for source in arrived {
             let mut source = source.clone();
             let id = source["id"].as_str().unwrap_or("");
             // Ids name stored data and are part of channel and category ids.
@@ -285,7 +323,7 @@ impl Core {
             let known = self.config.providers.iter().any(|p| usable && p.id == id);
             // The same playlist may have been typed in here before.
             let twin = self.config.providers.iter().find(|p| {
-                source["adapter"] == p.adapter.as_str() && serde_json::to_value(&p.settings).is_ok_and(|s| s == source["settings"])
+                !theirs.contains(&p.id) && source["adapter"] == p.adapter.as_str() && serde_json::to_value(&p.settings).is_ok_and(|s| s == source["settings"])
             });
             if let (false, Some(twin)) = (known, twin) {
                 source["id"] = twin.id.clone().into();
@@ -294,8 +332,9 @@ impl Core {
             }
             match self.store_source(&json!({ "source": source }), now) {
                 Ok(mut done) => {
-                    let name = self.provider(done["id"].as_str().unwrap_or(""))?.name.clone();
-                    done["name"] = name.into();
+                    let stored = self.provider(done["id"].as_str().unwrap_or(""))?;
+                    theirs.insert(stored.id.clone());
+                    done["name"] = stored.name.clone().into();
                     saved.push(done);
                 }
                 Err(error) => problem = Some(error),
@@ -309,7 +348,7 @@ impl Core {
 
     /// Makes a code to show, and the message that goes to the computer.
     fn pair_offer(&mut self, params: &Value) -> Reply {
-        let random = pair::unhex(arg(params, "random")?).and_then(|r| r.try_into().ok()).ok_or("Pairing needs random numbers.")?;
+        let random = drawn(params)?;
         let made = self.offer.insert(Offer::new(&random));
         Ok(json!({ "code": made.code, "message": made.message }))
     }
@@ -396,12 +435,18 @@ impl Core {
             "lock.forget" => self.forget_pin(),
             "pair.offer" => self.pair_offer(params),
             "pair.accept" => self.pair_accept(params, now),
+            "pair.give" => {
+                let chosen: Vec<String> = serde_json::from_value(params["sources"].clone()).map_err(|_| "No sources were chosen.")?;
+                let (answer, sealed) = self.give(arg(params, "code")?, arg(params, "offer")?, &chosen, &drawn(params)?)?;
+                Ok(json!({ "answer": answer, "sealed": sealed }))
+            }
+            "pair.given" => Ok(json!(self.given(arg(params, "done")?)?)),
             "failure" => {
                 let others = params.get("othersOpen").and_then(Value::as_bool).unwrap_or(false);
                 let body = params.get("body").and_then(Value::as_str).unwrap_or("");
                 let kind = failure::classify(number(params, "status", 0) as u16, body, others);
                 let download = params.get("download").and_then(Value::as_bool).unwrap_or(false);
-                let message = if download { failure::explain_download(kind) } else { failure::explain(kind) };
+                let message = failure::upkeep(kind, body).unwrap_or(if download { failure::explain_download(kind) } else { failure::explain(kind) });
                 Ok(json!({ "kind": kind, "message": message }))
             }
             _ => Err(format!("Unknown request \"{method}\".")),

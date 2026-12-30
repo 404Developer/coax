@@ -89,6 +89,23 @@ export async function addHarbour(page, mock, streams = '2') {
   await until('the guide', async () => (await text(page, '.stage__text')).includes(' – '), 15000)
 }
 
+/** The demo's second source, beside the first. Settings, Sources is open. */
+export async function addLane(page, mock) {
+  await press(page, 'Add source', '.settings')
+  await press(page, 'Xtream login')
+  for (const [label, value] of [['Name', 'Lane'], ['Server address', mock.url], ['Username', 'lane'], ['Password', 'lane-pass-789']]) await fill(page, label, value)
+  await press(page, 'Add source', 'form')
+  await until('both sources', async () => /Lane[\s\S]*3 channels/.test(await text(page, '.settings')), 20000)
+}
+
+/** The sources that can be sent, and whether each is ticked. */
+export const ticks = (page) => page.eval(`[].slice.call(document.querySelectorAll('.choose .tick')).map((t) => [t.querySelector('.tick__text').firstChild.textContent, t.getAttribute('aria-checked') === 'true'])`)
+
+/** Ticks these and no others. */
+export const tickOnly = (page, names) => page.eval(`[].slice.call(document.querySelectorAll('.choose .tick')).forEach((t) => {
+  if ((t.getAttribute('aria-checked') === 'true') !== ${JSON.stringify(names)}.includes(t.querySelector('.tick__text').firstChild.textContent)) t.click()
+})`)
+
 export async function focusCard(page, name) {
   await until(`the ${name} card`, () => page.eval(`(() => {
     const card = [].slice.call(document.querySelectorAll('.grid .card')).find((c) => (c.getAttribute('aria-label') || '').indexOf(${JSON.stringify(name)}) === 0)

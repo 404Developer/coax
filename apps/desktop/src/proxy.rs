@@ -11,16 +11,17 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Router};
 use bytes::Bytes;
+use coax_core::avc::{Look, Picture};
 use coax_core::failure::{self, Kind};
 use coax_core::hls;
 use coax_core::tsprobe::{self, Codec};
-use coax_core::tstidy::Tidy;
+use coax_core::tstidy::{Repairs, Tidy};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
@@ -30,8 +31,14 @@ use tokio_util::sync::CancellationToken;
 const FIRST_BYTES: Duration = Duration::from_secs(12);
 /// Enough to find the programme table in any sane stream.
 const SNIFF_LIMIT: usize = 1 << 20;
-/// Silence from the source that counts as a dead stream.
-const STALLED: Duration = Duration::from_secs(20);
+/// Silence from the source that counts as a dead stream. Some send a piece
+/// every few seconds.
+const STALLED: Duration = Duration::from_secs(10);
+/// Pauses before joining a source again that broke off, while the player lives
+/// on what it has. The first gives the source time to notice that we left.
+const REJOIN: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+/// Good data for this long makes the next break a new one.
+const SETTLED: Duration = Duration::from_secs(15);
 
 pub struct Stream {
     stop: CancellationToken,
@@ -42,7 +49,20 @@ pub struct Stream {
     parent: Option<String>,
     /// Set when registered.
     port: u16,
+    facts: Shared,
 }
+
+/// What is known about an open stream, for whoever wants to look.
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Facts {
+    formats: String,
+    picture: Option<Picture>,
+    joins: u32,
+    repairs: u32,
+}
+
+type Shared = Arc<Mutex<Facts>>;
 
 enum Source {
     /// Handed to the first request that asks for it.
@@ -53,6 +73,7 @@ enum Source {
 struct Hls {
     links: Mutex<Links>,
     head: HeaderMap,
+    look: Mutex<Look>,
     /// Kept while the stream is open; segments share the one connection.
     _slot: Slot,
 }
@@ -96,6 +117,8 @@ pub struct Options {
     /// What the player said about it.
     reason: Option<String>,
     attempt: usize,
+    /// Reconnecting to the usual link failed: try another form of it.
+    spare: bool,
     others_open: bool,
     hevc: bool,
     ac3: bool,
@@ -130,10 +153,11 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
 
     let mut last = Failure::from(Kind::Missing);
     let mut connected = None;
-    for url in info.urls.iter().skip(options.attempt) {
+    let urls = if options.spare && !info.spares.is_empty() { &info.spares } else { &info.urls };
+    for url in urls.iter().skip(options.attempt) {
         match connect(host, url, head.clone(), options.others_open).await {
             Ok(found) => {
-                connected = Some(found);
+                connected = Some((found, url.clone()));
                 break;
             }
             Err(failure) => {
@@ -146,7 +170,7 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
             }
         }
     }
-    let Some(Connected { response, head: first, playlist }) = connected else {
+    let Some((Connected { response, head: first, playlist }, url)) = connected else {
         host.log(&format!("{} did not open: {:?}", info.name, last.kind));
         return Err(last);
     };
@@ -170,22 +194,25 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
     let (done, closed) = watch::channel(false);
     let stop = CancellationToken::new();
     let first = Bytes::from(first).slice(start.unwrap_or(0)..);
+    let facts = Shared::default();
+    lock(&facts).formats = formats(&probe);
+    let link = Link { url, head, others_open: options.others_open, name: info.name.clone(), transport: start.is_some() };
+    let mut mend = Mend { tidy: start.map(|_| Tidy::default()), look: (probe.video == Some(Codec::H264) && !recipe.is_some_and(|r| r.video)).then(Look::default), facts: facts.clone() };
     match recipe {
         None => {
             let (host, stop, name) = (host.clone(), stop.clone(), info.name.clone());
             tokio::spawn(async move {
                 let _slot = slot;
-                let mut tidy = Tidy::default();
                 let pass = async {
-                    if tx.send(tidy.feed(&first).into()).await.is_err() {
+                    if tx.send(mend.take(Piece::Data(first))).await.is_err() {
                         return;
                     }
-                    pump(response, |chunk| tx.send(tidy.feed(&chunk).into())).await;
+                    follow(&host, &link, response, |piece| tx.send(mend.take(piece))).await;
                 };
                 tokio::select! { () = stop.cancelled() => {}, () = pass => {} }
                 // The response is dropped by now, which closes the connection.
                 drop(_slot);
-                report(&host, &name, &tidy);
+                report(&host, &name, &mend);
                 let _ = done.send(true);
             });
         }
@@ -202,16 +229,13 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let (host, stop, name) = (host.clone(), stop.clone(), info.name.clone());
             tokio::spawn(async move {
-                let mut tidy = Tidy::default();
-                // Only a transport stream has packets to put right.
-                let mut clean = |chunk: Bytes| if transport { Bytes::from(tidy.feed(&chunk)) } else { chunk };
                 let feed = async {
                     let _slot = slot;
-                    if stdin.write_all(&clean(first)).await.is_ok() {
+                    if stdin.write_all(&mend.take(Piece::Data(first))).await.is_ok() {
                         let (relay, mut chunks) = mpsc::channel::<Bytes>(256);
                         tokio::join!(
                             async {
-                                pump(response, |chunk| relay.send(clean(chunk))).await;
+                                follow(&host, &link, response, |piece| relay.send(mend.take(piece))).await;
                                 drop(relay);
                             },
                             async {
@@ -226,21 +250,75 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
                     }
                 };
                 tokio::select! { () = stop.cancelled() => {}, _ = async { tokio::join!(feed, drain(&host, &name, child, tx)) } => {} }
-                report(&host, &name, &tidy);
+                report(&host, &name, &mend);
                 let _ = done.send(true);
             });
         }
     }
-    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None, port: 0 }, recipe);
+    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None, port: 0, facts }, recipe);
     Ok(Opened { why, known, ..opened })
 }
 
+/// The source's formats by name, as in "H.264 video, AAC sound".
+fn formats(probe: &tsprobe::Probe) -> String {
+    let video = probe.video.map(|c| format!("{} video", c.name()));
+    let audio = probe.audio.first().map(|c| format!("{} sound", c.name()));
+    [video, audio].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
+/// What arrives from a source.
+enum Piece {
+    Data(Bytes),
+    /// It had broken off, and what follows is from a new connection.
+    Joined,
+}
+
+/// Puts a stream right on its way to the player, and notes what it sees.
+struct Mend {
+    /// Only a transport stream has packets to put right.
+    tidy: Option<Tidy>,
+    look: Option<Look>,
+    facts: Shared,
+}
+
+impl Mend {
+    fn take(&mut self, piece: Piece) -> Bytes {
+        let Some(tidy) = &mut self.tidy else {
+            return if let Piece::Data(data) = piece { data } else { Bytes::new() };
+        };
+        let out = match piece {
+            Piece::Data(data) => tidy.feed(&data),
+            Piece::Joined => {
+                tidy.rejoin();
+                Vec::new()
+            }
+        };
+        let Repairs { edges, jumps, drifts, joins } = tidy.repairs();
+        let mut facts = lock(&self.facts);
+        (facts.joins, facts.repairs) = (joins, edges + jumps + drifts);
+        if let Some(look) = &mut self.look {
+            look.at(&out);
+            facts.picture = look.picture();
+        }
+        out.into()
+    }
+}
+
 /// Notes what was wrong with a source's stream, once it is closed.
-fn report(host: &Host, name: &str, tidy: &Tidy) {
-    let repairs = tidy.repairs();
-    if repairs != Default::default() {
+fn report(host: &Host, name: &str, mend: &Mend) {
+    let repairs = mend.tidy.as_ref().map(Tidy::repairs).unwrap_or_default();
+    if repairs != Repairs::default() {
         host.log(&format!("{name} was put right on the way: {repairs}"));
     }
+}
+
+pub fn facts(host: &Host, token: &str) -> Option<Facts> {
+    let streams = lock(&host.streams);
+    let stream = streams.get(token)?;
+    // A converted HLS channel is read by way of its own playlist.
+    let source = stream.parent.as_ref().and_then(|parent| streams.get(parent)).unwrap_or(stream);
+    let facts = lock(&source.facts).clone();
+    Some(facts)
 }
 
 /// Says why a stream is converted, and into what.
@@ -305,10 +383,10 @@ fn register(host: &Arc<Host>, mut stream: Stream, recipe: Option<Recipe>) -> Ope
 async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, options: &Options) -> Result<Opened, Failure> {
     let mut links = Links::default();
     links.id(&url);
-    let source = Source::Hls(Arc::new(Hls { links: Mutex::new(links), head, _slot: slot }));
+    let source = Source::Hls(Arc::new(Hls { links: Mutex::new(links), head, look: Mutex::default(), _slot: slot }));
     let (_, closed) = watch::channel(true);
     let stop = CancellationToken::new();
-    let playlist = register(host, Stream { stop: stop.clone(), closed, body: source, parent: None, port: 0 }, None);
+    let playlist = register(host, Stream { stop: stop.clone(), closed, body: source, parent: None, port: 0, facts: Shared::default() }, None);
     if !options.convert {
         return Ok(playlist);
     }
@@ -327,7 +405,7 @@ async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, op
         tokio::select! { () = task.1.cancelled() => {}, () = drain(&task.0, "HLS", child, tx) => {} }
         let _ = done.send(true);
     });
-    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token), port: 0 }, Some(recipe));
+    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token), port: 0, facts: Shared::default() }, Some(recipe));
     Ok(Opened { why: Some(why), ..opened })
 }
 
@@ -352,7 +430,10 @@ async fn connect(host: &Host, url: &str, head: HeaderMap, others_open: bool) -> 
                 break;
             }
         }
-        return Err(failure::classify(status.as_u16(), &String::from_utf8_lossy(&body), others_open).into());
+        let said = String::from_utf8_lossy(&body);
+        let kind = failure::classify(status.as_u16(), &said, others_open);
+        host.log(&format!("the source answered {}", status.as_u16()));
+        return Err(failure::upkeep(kind, &said).map_or_else(|| kind.into(), |message| Failure { kind, message: message.into() }));
     }
     let labelled = response.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl"));
     let mut head = Vec::new();
@@ -385,11 +466,47 @@ async fn connect(host: &Host, url: &str, head: HeaderMap, others_open: bool) -> 
     Ok(Connected { response, head, playlist: false })
 }
 
-/// Forwards the source until it ends, stalls or nobody listens.
-async fn pump<E, F: std::future::Future<Output = Result<(), E>>>(mut response: reqwest::Response, mut send: impl FnMut(Bytes) -> F) {
-    while let Ok(Ok(Some(chunk))) = timeout(STALLED, response.chunk()).await {
-        if send(chunk).await.is_err() {
-            break;
+/// Where a stream comes from, for joining it again.
+struct Link {
+    url: String,
+    head: HeaderMap,
+    others_open: bool,
+    name: String,
+    transport: bool,
+}
+
+/// Forwards the source until nobody listens. When it ends or stalls it is
+/// joined again, one connection at a time, so that a short break goes unseen.
+/// A source that refuses isn't asked again: the interface decides about that.
+async fn follow<E, F: std::future::Future<Output = Result<(), E>>>(host: &Host, link: &Link, response: reqwest::Response, mut send: impl FnMut(Piece) -> F) {
+    let mut response = Some(response);
+    let mut tries = 0;
+    let mut since = Instant::now();
+    loop {
+        if let Some(mut open) = response.take() {
+            while let Ok(Ok(Some(chunk))) = timeout(STALLED, open.chunk()).await {
+                if send(Piece::Data(chunk)).await.is_err() {
+                    return;
+                }
+            }
+            if since.elapsed() > SETTLED {
+                tries = 0;
+            }
+        }
+        let Some(pause) = REJOIN.get(tries).filter(|_| link.transport) else { return };
+        tries += 1;
+        tokio::time::sleep(*pause).await;
+        match connect(host, &link.url, link.head.clone(), link.others_open).await {
+            Ok(Connected { response: open, head, playlist: false }) if tsprobe::sync_offset(&head).is_some() => {
+                host.log(&format!("{} broke off and was joined again", link.name));
+                if send(Piece::Joined).await.is_err() || send(Piece::Data(head.into())).await.is_err() {
+                    return;
+                }
+                since = Instant::now();
+                response = Some(open);
+            }
+            Err(failure) if matches!(failure.kind, Kind::Server | Kind::Offline | Kind::Missing) => {}
+            _ => return,
         }
     }
 }
@@ -529,10 +646,10 @@ async fn serve_hls(State(host): State<Arc<Host>>, Path((key, token, id)): Path<(
         return refuse(StatusCode::NOT_FOUND);
     }
     let found = match lock(&host.streams).get(&token) {
-        Some(Stream { body: Source::Hls(hls), stop, .. }) => Some((hls.clone(), stop.clone())),
+        Some(Stream { body: Source::Hls(hls), stop, facts, .. }) => Some((hls.clone(), stop.clone(), facts.clone())),
         _ => None,
     };
-    let Some((source, stop)) = found else { return refuse(StatusCode::GONE) };
+    let Some((source, stop, facts)) = found else { return refuse(StatusCode::GONE) };
     let Some(url) = lock(&source.links).by_id.get(&id).map(|(url, _)| url.clone()) else { return refuse(StatusCode::NOT_FOUND) };
     let mut head = source.head.clone();
     if let Some(range) = asked.get(header::RANGE) {
@@ -567,6 +684,11 @@ async fn serve_hls(State(host): State<Arc<Host>>, Path((key, token, id)): Path<(
             let links = Mutex::new(links);
             let body = hls::rewrite(&String::from_utf8_lossy(&text), &base, |link| lock(&links).id(link).to_string());
             return reply(StatusCode::OK, "application/vnd.apple.mpegurl", Body::from(body));
+        }
+        if let Some(at) = tsprobe::sync_offset(&first) {
+            let mut look = lock(&source.look);
+            look.at(&first[at..]);
+            lock(&facts).picture = look.picture();
         }
         let range = response.headers().get(header::CONTENT_RANGE).cloned();
         let rest = futures_util::stream::once(async move { Ok(first) }).chain(response.bytes_stream()).take_until(stop.clone().cancelled_owned());

@@ -5,7 +5,7 @@ import type { Code } from '../pair'
 import { dismissPairing, dropPreview, platform } from '../store'
 import { Button } from './brand'
 
-/** The code to type on the computer that has the sources. Appears over anything. */
+/** The code to type on the device that has the sources. Appears over anything. */
 export const PairPrompt = (props: { code: Code }) => {
   let root!: HTMLDivElement
   const before = document.activeElement as HTMLElement | null
@@ -21,7 +21,7 @@ export const PairPrompt = (props: { code: Code }) => {
   }, 200))
   return (
     <div class="veil veil--top">
-      <div class="ask pair" data-scope role="dialog" aria-label="Pair with a computer" ref={root}>
+      <div class="ask pair" data-scope role="dialog" aria-label="Pair with another device" ref={root}>
         <h2>Type this code on {props.code.computer}</h2>
         <p class="quiet">{props.code.wrong ? 'The last code didn’t match, so here is a new one.' : `Its sources will be copied to this ${platform.tv ? 'TV' : 'computer'}.`}</p>
         <p class="pair__code">{props.code.code.slice(0, 3)}<span />{props.code.code.slice(3)}</p>

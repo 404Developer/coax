@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { now, StreamFailure, type Engine, type OpenedStream, type OpenOptions, type Progress } from './types'
+import { now, StreamFailure, type Engine, type Facts, type OpenedStream, type OpenOptions, type Progress } from './types'
 
 /** Codecs WebView2 decodes here; anything else is converted by the host. */
 function codecs() {
@@ -42,7 +42,7 @@ export class TauriEngine implements Engine {
     signal.addEventListener('abort', () => void invoke('cancel_open', { request }), { once: true })
     try {
       const opened = await invoke<Pick<OpenedStream, 'token' | 'url' | 'kind' | 'converted' | 'why' | 'known'>>('open_stream', { channel, request, options: { ...options, ...codecs() } })
-      return { ...opened, player: 'mse' as const, othersOpen: options.othersOpen }
+      return { ...opened, player: 'mse' as const, othersOpen: options.othersOpen, facts: () => invoke<Facts | null>('stream_facts', { token: opened.token }) }
     } catch (error) {
       const failure = error as { kind?: StreamFailure['kind']; message?: string }
       throw new StreamFailure(failure.kind ?? 'server', failure.message ?? String(error))

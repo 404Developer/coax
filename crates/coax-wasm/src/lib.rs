@@ -68,6 +68,15 @@ pub unsafe extern "C" fn cx_tidy_feed(tidy: *mut Tidy, ptr: *const u8, len: usiz
     reply(&(*tidy).feed(bytes(ptr, len)))
 }
 
+/// What is fed from now on comes from a new connection to the same source.
+///
+/// # Safety
+/// `tidy` must come from [`cx_tidy_new`].
+#[no_mangle]
+pub unsafe extern "C" fn cx_tidy_rejoin(tidy: *mut Tidy) {
+    (*tidy).rejoin();
+}
+
 /// # Safety
 /// `tidy` must come from [`cx_tidy_new`] and isn't used again.
 #[no_mangle]

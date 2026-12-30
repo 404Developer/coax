@@ -8,7 +8,7 @@ import { onAction } from '../nav/keys'
 import { mac } from '../platform/mac'
 import { allowed, arrival, askPin, call, checkUpdates, clock, guardedSources, installUpdate, leaveSettings, modality, platform, recall, refresh, reload, revision, say, setLock, setPrefs, state, update, work } from '../store'
 import { steady } from '../steady'
-import { ReceivePanel, SendPanel } from './pair'
+import { ReceivePanel, SendChoice, SendPanel } from './pair'
 import { SourceForm } from './source-form'
 
 type Section = 'sources' | 'viewing' | 'categories' | 'lock' | 'about'
@@ -48,6 +48,13 @@ const Sources = () => {
   let root!: HTMLDivElement
   const [editing, setEditing] = createSignal<SourceState | 'new' | 'send' | 'get' | null>(null)
   const [removing, setRemoving] = createSignal<string | null>(null)
+  const [choosing, setChoosing] = createSignal(false)
+  const [going, setGoing] = createSignal<{ id: string; name: string }[]>([])
+  const send = (sources: SourceState[]) => {
+    setChoosing(false)
+    setGoing(sources.map(({ id, name }) => ({ id, name })))
+    setEditing('send')
+  }
   createEffect(on(editing, () => queueMicrotask(() => focusFirst(root)), { defer: true }))
   // The list shows them loading.
   createEffect(on(arrival, () => { if (editing() === 'get') setEditing(null) }, { defer: true }))
@@ -98,14 +105,15 @@ const Sources = () => {
           </For>
           <div class="buttons" data-nav="row">
             <Button label="Add source" icon="plus" kind="primary" onPress={() => setEditing('new')} />
-            <Show when={platform.finder && state.providers.some((s) => s.enabled)}><Button label="Send to a device" icon="tv" onPress={() => void allowed().then((ok) => { if (ok) setEditing('send') })} /></Show>
-            <Show when={platform.receiver}><Button label="Get from a computer" icon="computer" onPress={() => setEditing('get')} /></Show>
+            <Show when={platform.finder && state.providers.length}><Button label="Send to a device" icon="tv" onPress={() => void allowed().then((ok) => { if (ok) state.providers.length > 1 ? setChoosing(true) : send(state.providers) })} /></Show>
+            <Show when={platform.receiver}><Button label="Get from a device" icon="computer" onPress={() => setEditing('get')} /></Show>
           </div>
-          <Show when={platform.callers}><p class="quiet source__pair">To copy sources from Coax on your computer, open Settings there and choose Send to a device.</p></Show>
+          <Show when={choosing()}><SendChoice onChosen={send} onClose={() => setChoosing(false)} /></Show>
+          <Show when={platform.callers}><p class="quiet source__pair">To copy sources here, open Coax on the device that has them, then Settings, and choose Send to a device.</p></Show>
         </>
       }>
         {(target) => (
-          <Show when={target() !== 'send' && target() !== 'get'} fallback={target() === 'send' ? <SendPanel onClose={() => setEditing(null)} /> : <ReceivePanel onClose={() => setEditing(null)} />}>
+          <Show when={target() !== 'send' && target() !== 'get'} fallback={target() === 'send' ? <SendPanel sources={going()} onClose={() => setEditing(null)} /> : <ReceivePanel onClose={() => setEditing(null)} />}>
             <h1 class="page__title">{target() === 'new' ? 'Add a source' : `Edit ${(target() as SourceState).name}`}</h1>
             <SourceForm
               source={target() === 'new' ? undefined : (target() as SourceState)} onCancel={() => setEditing(null)}
@@ -132,6 +140,10 @@ const Viewing = () => (
     />
     <Choice label="Clock" value={state.prefs.clock} options={[['auto', 'Automatic'], ['12', '12-hour'], ['24', '24-hour']]} onChange={(clock) => void setPrefs({ clock })} />
     <Toggle label="Play the full intro every time Coax starts" value={state.prefs.intro} onChange={(intro) => void setPrefs({ intro })} />
+    <Toggle label="Playback information" help="Shows the picture rate, dropped pictures, buffer and reconnections on top of what you watch." value={state.prefs.playbackInfo} onChange={(playbackInfo) => void setPrefs({ playbackInfo })} />
+    <Show when={platform.matchRate}>
+      <Toggle label="Match the screen to the channel" help="Sets the TV to the channel’s own picture rate in full screen, for smoother motion. The screen goes black for a moment when it changes." value={state.prefs.matchRate} onChange={(matchRate) => void setPrefs({ matchRate })} />
+    </Show>
     <Show when={__PLATFORM__ === 'desktop'}>
       <Toggle label="Explain conversions" help="When a channel has to be converted for this computer, the player also says why." value={state.prefs.explainConversion} onChange={(explainConversion) => void setPrefs({ explainConversion })} />
     </Show>

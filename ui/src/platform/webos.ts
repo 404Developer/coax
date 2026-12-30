@@ -1,5 +1,5 @@
 import type { Net } from '../engine/wasm'
-import type { CallerEvent, CallerLine } from '../pair'
+import type { CallerEvent, CallerLine, GivingLine } from '../pair'
 import { latest, type Release, type Updates } from '../updates'
 
 interface LunaRequest { onservicecallback: (message: string) => void; call(uri: string, params: string): void; cancel(): void }
@@ -65,27 +65,32 @@ export function webosNet(direct: Net): Net {
   }
 }
 
-/** Computers that call this TV, by way of the service's pair.js. */
-export function webosCallers(): CallerLine {
+/** Other devices, by way of the service's pair.js: those that call this TV, and those it looks for. */
+export function webosCallers(): CallerLine & GivingLine {
   let events: EventSource | null = null
-  let wanted = false
+  /** The last wish counts: the service may take a while to start. */
+  let wish = 0
   // One at a time, or a goodbye could overtake the line before it.
   let last: Promise<unknown> = Promise.resolve()
-  const post = (say: { id: number; line?: string; close?: boolean }) => {
+  const post = (say: { id: number; open?: { address: string; port: number }; line?: string; close?: boolean }) => {
     last = last.then(async () => fetch(`${await startRelay()}/pair`, { method: 'POST', body: JSON.stringify(say) })).catch(() => {})
   }
+  const hear = (path: string, on: (event: CallerEvent) => void) => {
+    const mine = ++wish
+    void startRelay().then((base) => {
+      if (!base || mine !== wish) return
+      events?.close()
+      events = new EventSource(`${base}/${path}`)
+      events.onmessage = ({ data }) => on(JSON.parse(data) as CallerEvent)
+    })
+  }
   return {
-    listen(on) {
-      wanted = true
-      void startRelay().then((base) => {
-        if (!base || !wanted) return
-        events?.close()
-        events = new EventSource(`${base}/pair`)
-        events.onmessage = ({ data }) => on(JSON.parse(data) as CallerEvent)
-      })
-    },
+    name: 'LG TV',
+    listen: (on) => hear('pair', on),
+    seek: (on) => hear('pair/give', on),
+    open: (id, address, port) => post({ id, open: { address, port } }),
     rest() {
-      wanted = false
+      wish++
       events?.close()
       events = null
     },

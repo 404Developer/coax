@@ -2,11 +2,18 @@
 // hls.js. The Windows app always uses it; webOS falls back to it.
 
 import { StreamFailure, type OpenedStream } from '../engine/types'
+import { Cushion, Silence } from './cushion'
 import { ElementMedia } from './element'
 import type { Backend, Media, MediaEvents, Track } from './manager'
 import type { Role } from './ledger'
 
 export type Classify = (status: number, othersOpen: boolean, body?: string) => Promise<StreamFailure>
+
+/** What went wrong, in the source's own words where the shell has kept them. */
+export async function explained(classify: Classify, stream: OpenedStream, status = 0) {
+  const answer = await stream.status?.().catch(() => null)
+  return classify(status || answer?.status || 0, stream.othersOpen, answer?.said)
+}
 
 export class MseBackend implements Backend {
   constructor(public decoders: number, public converts: boolean, private classify: Classify) {}
@@ -26,12 +33,19 @@ const REPORT = 0.6
 const PATIENCE = { known: 14.4, unknown: 7.2 }
 
 class TsMedia extends ElementMedia {
-  private player: import('mpegts.js').default.Player | null = null
-  protected reserve = 2
+  private mpegts: import('mpegts.js').default.Player | null = null
+  protected readonly player = 'Web player'
 
-  constructor(stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
+  constructor(private stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
     super(events)
+    this.cushion = new Cushion(stream.channel)
+    this.silence = new Silence()
     void this.start(stream, role, classify)
+  }
+
+  protected begin() {
+    if (!this.started) void this.even(this.stream)
+    super.begin()
   }
 
   private async start(stream: OpenedStream, role: Role, classify: Classify) {
@@ -51,11 +65,11 @@ class TsMedia extends ElementMedia {
         autoCleanupMinBackwardDuration: main ? 120 : 20,
       },
     )
-    this.player = player
+    this.mpegts = player
     player.on(mpegts.Events.ERROR, (type: string, detail: string, info: { code?: number; msg?: string }) => {
       if (type === mpegts.ErrorTypes.NETWORK_ERROR) {
         const status = detail === mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID ? info?.code ?? 0 : 0
-        void classify(status, stream.othersOpen).then((failure) => this.fail(failure))
+        void explained(classify, stream, status).then((failure) => this.fail(failure))
       } else {
         this.fail(refused([detail, info?.msg].filter(Boolean).join(', ')))
       }
@@ -74,20 +88,27 @@ class TsMedia extends ElementMedia {
 
   protected release() {
     try {
-      this.player?.destroy()
+      this.mpegts?.destroy()
     } catch {
       // Already torn down by its own error handling.
     }
-    this.player = null
+    this.mpegts = null
   }
 }
 
 class HlsMedia extends ElementMedia {
   private hls: import('hls.js').default | null = null
+  protected readonly player = 'Web player'
 
-  constructor(stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
+  constructor(private stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
     super(events)
+    this.cushion = new Cushion(stream.channel)
     void this.start(stream, role, classify)
+  }
+
+  protected begin() {
+    if (!this.started) void this.even(this.stream)
+    super.begin()
   }
 
   private async start(stream: OpenedStream, role: Role, classify: Classify) {

@@ -1,4 +1,4 @@
-import type { CallerEvent, CallerLine } from '../pair'
+import type { CallerEvent, CallerLine, GivingLine } from '../pair'
 import type { Net } from '../engine/wasm'
 import type { NativeBridge } from '../playback/android'
 import { latest, type Release, type Updates } from '../updates'
@@ -10,12 +10,18 @@ declare global {
   }
 }
 
-/** Computers that call this TV, by way of Pairing.kt. */
-export const androidCallers = (native: NativeBridge): CallerLine => ({
+/** Other devices, by way of Pairing.kt: those that call this TV, and those it looks for. */
+export const androidCallers = (native: NativeBridge): CallerLine & GivingLine => ({
+  name: native.deviceName(),
   listen(on) {
     window.coaxPairEvent = (id, type, line) => on({ id, type, line })
     native.pairing(true)
   },
+  seek(on) {
+    window.coaxPairEvent = (id, type, line) => on({ id, type, line })
+    native.giving()
+  },
+  open: (id, address, port) => native.pairOpen(id, address, port),
   rest() {
     window.coaxPairEvent = undefined
     native.pairing(false)

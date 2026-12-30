@@ -4,7 +4,7 @@ members = ["crates/coax-core", "crates/coax-wasm", "apps/desktop"]
 default-members = ["crates/coax-core"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2021"
 publish = false
 

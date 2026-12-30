@@ -6,6 +6,7 @@
 pub mod account;
 pub mod adapter;
 pub mod api;
+pub mod avc;
 pub mod catalog;
 pub mod config;
 pub mod epg;

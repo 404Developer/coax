@@ -86,6 +86,10 @@ pub struct Prefs {
     pub sleep_after_min: u32,
     /// Say why a channel had to be converted, not only that it was.
     pub explain_conversion: bool,
+    /// Show how well a channel plays, on top of it.
+    pub playback_info: bool,
+    /// Android TV: set the screen to the channel's own rate of pictures.
+    pub match_rate: bool,
 }
 
 impl Default for Prefs {
@@ -102,6 +106,8 @@ impl Default for Prefs {
             updates: true,
             sleep_after_min: 0,
             explain_conversion: false,
+            playback_info: false,
+            match_rate: false,
         }
     }
 }

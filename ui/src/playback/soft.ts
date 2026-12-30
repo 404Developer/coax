@@ -2,8 +2,10 @@
 // a worker decodes and draws it, and the sound is laid out here.
 
 import { StreamFailure, type OpenedStream } from '../engine/types'
-import type { Layout, Media, MediaEvents } from './manager'
-import type { Classify } from './mse'
+import { Cushion, Silence } from './cushion'
+import { Held } from './element'
+import type { Layout, Media, MediaEvents, Stats, Still } from './manager'
+import { explained, type Classify } from './mse'
 import SoftWorker from './soft.worker?worker&inline'
 import type { Clock, Order, Report } from './soft.worker'
 
@@ -38,8 +40,13 @@ export class SoftMedia implements Media {
   private laid = new Set<AudioBufferSourceNode>()
   private turn = -1
   private ends = 0
+  private ahead = 0
+  private held = false
+  private cushion: Cushion
+  private silence = new Silence()
 
   constructor(private stream: OpenedStream, private events: MediaEvents, private classify: Classify) {
+    this.cushion = new Cushion(stream.channel)
     this.canvas.className = 'media'
     this.worker.onmessage = ({ data }: MessageEvent<Report>) => { if (!this.closed) this.hear(data) }
     this.worker.onerror = () => this.fail(new StreamFailure('server', 'The stream was interrupted.'))
@@ -48,7 +55,7 @@ export class SoftMedia implements Media {
       return
     }
     const canvas = this.canvas.transferControlToOffscreen()
-    this.order({ open: stream.url, canvas }, [canvas])
+    this.order({ open: stream.url, canvas, reserve: this.cushion.size }, [canvas])
     this.watcher.observe(this.canvas)
   }
 
@@ -68,6 +75,9 @@ export class SoftMedia implements Media {
     } else if ('first' in report) {
       this.lastMove = Date.now()
       this.events.playing()
+    } else if ('ranDry' in report) {
+      this.cushion.dry()
+      this.order({ reserve: this.cushion.size })
     } else if ('silent' in report) this.events.state({ silent: report.silent })
     else if ('broken' in report) this.refuse(report.broken)
     else if ('ended' in report) this.fail(new StreamFailure('server', 'The stream was interrupted.'))
@@ -76,8 +86,7 @@ export class SoftMedia implements Media {
   }
 
   private async trouble(status: number) {
-    if (!status) status = await this.stream.status?.().catch(() => 0) ?? 0
-    this.fail(await this.classify(status, this.stream.othersOpen))
+    this.fail(await explained(this.classify, this.stream, status))
   }
 
   private progress({ pts, newest, drawn, dropped, width, height, dry }: Extract<Report, { drawn: number }>) {
@@ -85,6 +94,8 @@ export class SoftMedia implements Media {
     else if (drawn && Date.now() - this.lastMove > STALL_MS) return this.fail(new StreamFailure('server', 'The stream stopped sending video.'))
     Object.assign(this, { drawn, dropped })
     Object.assign(this.canvas, { currentTime: pts, videoWidth: width, videoHeight: height })
+    this.ahead = Math.max(0, newest - pts)
+    this.cushion.silence(this.silence.ended(newest, Date.now()))
     if (!drawn) return
     // Sources send a burst first; that head start isn't the viewer lagging.
     if (++this.ticks < 12 && !this.paused) this.headStart = Math.max(this.headStart, newest - pts)
@@ -142,11 +153,24 @@ export class SoftMedia implements Media {
     events.forEach((name) => window.addEventListener(name, pressed))
   }
 
+  // ---- for the panel, and while reconnecting ---------------------------------
+
+  stats(): Stats {
+    const { videoWidth: width, videoHeight: height } = this.canvas
+    return { player: "Coax's own player", width, height, pictures: this.drawn + this.dropped, dropped: this.dropped, ahead: this.ahead, cushion: this.cushion.size }
+  }
+
+  /** The canvas keeps what was drawn last. */
+  still(): Still | null {
+    this.held = this.drawn > 0
+    return this.held ? new Held(this.canvas) : null
+  }
+
   // ---- controls --------------------------------------------------------------
 
   attach(host: HTMLElement, layout: Layout) {
     this.canvas.classList.toggle('media--cover', layout === 'cover' || layout === 'tile')
-    if (this.canvas.parentElement !== host) host.appendChild(this.canvas)
+    if (this.canvas.parentElement !== host) host.prepend(this.canvas)
   }
 
   play() {
@@ -178,6 +202,6 @@ export class SoftMedia implements Media {
     this.gain?.disconnect()
     this.watcher.disconnect()
     this.worker.terminate()
-    this.canvas.remove()
+    if (!this.held) this.canvas.remove()
   }
 }

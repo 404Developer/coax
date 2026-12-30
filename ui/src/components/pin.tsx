@@ -11,6 +11,19 @@ type Step = 'old' | 'new' | 'again' | 'forgotten'
 
 const TITLES: Record<Step, string> = { old: 'Type your PIN', new: 'Choose a PIN', again: 'Type it once more', forgotten: 'Forgotten your PIN?' }
 
+/** Digits to press with a remote. */
+export const Keypad = (props: { onKey: (key: string) => void }) => (
+  <div class="pin__keys">
+    <For each={KEYS}>
+      {(key) => (
+        <button type="button" class="btn" data-f data-default={key === '5' ? '' : undefined} aria-label={key === 'erase' ? 'Erase' : key} onClick={() => props.onKey(key)}>
+          {key === 'erase' ? <Icon name="back" /> : key}
+        </button>
+      )}
+    </For>
+  </div>
+)
+
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => (b < 16 ? '0' : '') + b.toString(16)).join('')
 
 /** Asks for the PIN, or for a new one. Works with number keys, arrows and a mouse alike. */
@@ -107,15 +120,7 @@ export const PinPrompt = (props: { task: PinTask; done: (ok: boolean) => void })
             {wait() ? `Too many wrong PINs. Try again in ${wait()} ${wait() === 1 ? 'second' : 'seconds'}.` : error() || (step() === 'new' ? `4 digits, for this ${platform.tv ? 'TV' : 'computer'} only.` : '')}
           </p>
           <p class="pin__dots" aria-label={`${typed().length} of ${DIGITS} digits typed`}><For each={Array.from({ length: DIGITS }, (_, i) => i)}>{(i) => <i classList={{ 'is-on': i < typed().length }} />}</For></p>
-          <div class="pin__keys">
-            <For each={KEYS}>
-              {(key) => (
-                <button type="button" class="btn" data-f data-default={key === '5' ? '' : undefined} aria-label={key === 'erase' ? 'Erase' : key} onClick={() => type(key)}>
-                  {key === 'erase' ? <Icon name="back" /> : key}
-                </button>
-              )}
-            </For>
-          </div>
+          <Keypad onKey={type} />
           <div class="buttons" data-nav="row">
             <Button label="Cancel" onPress={() => props.done(false)} />
             <Show when={step() === 'old'}><Button label="Forgotten it?" onPress={() => show('forgotten')} /></Show>

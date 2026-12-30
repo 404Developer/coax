@@ -125,7 +125,7 @@ fn nothing_guarded_is_sent_to_another_device_without_the_pin() {
     let group = ask(&mut core, "categories", json!({}))[0]["name"].as_str().unwrap().to_string();
     lock(&mut core, &format!("{a}|{group}"));
     let names = |core: &Core| {
-        let sent: Value = serde_json::from_slice(&core.share()).unwrap();
+        let sent: Value = serde_json::from_slice(&core.share(&core.provider_ids()).unwrap()).unwrap();
         sent["sources"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
     };
     assert_eq!(names(&core), ["Harbour", "Lane"]);
@@ -140,7 +140,7 @@ fn nothing_guarded_is_sent_to_another_device_without_the_pin() {
     ask(&mut other, "lock.open", json!({ "pin": "2580" }));
     lock(core_open(&mut core), &b);
     ask(&mut core, "lock.shut", json!({}));
-    core.receive(&other.share(), NOW).unwrap();
+    core.receive(&other.share(&other.provider_ids()).unwrap(), NOW).unwrap();
     assert!(ask(&mut core, "state", json!({}))["lock"]["on"].as_array().unwrap().contains(&b.clone().into()));
     assert_eq!(ask(&mut core, "channels", json!({ "provider": b }))["total"], 0);
 }

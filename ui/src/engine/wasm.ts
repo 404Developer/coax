@@ -1,10 +1,10 @@
 import CoreWorker from './core.worker?worker&inline'
 import type { Request } from './core.worker'
-import { now, StreamFailure, type Engine, type OpenedStream, type OpenOptions, type Progress } from './types'
+import { now, StreamFailure, type Engine, type Facts, type OpenedStream, type OpenOptions, type Progress } from './types'
 import { Vault } from './vault'
 
 interface Plan { playlists: string[]; guides: string[]; account: string | null; userAgent: string; shiftMin: number }
-interface StreamInfo { provider: string; channel: string; name: string; urls: string[]; userAgent: string | null; referer: string | null }
+interface StreamInfo { provider: string; channel: string; name: string; urls: string[]; spares: string[]; userAgent: string | null; referer: string | null }
 
 /** How each TV platform reaches the network. */
 export interface Net {
@@ -95,8 +95,14 @@ export class WasmEngine implements Engine {
 
   private async persist() {
     const config = await this.core<string | null>('host.save')
-    if (config !== null) await this.vault.write('config', new TextEncoder().encode(config))
+    if (config === null) return
+    // In turn, so that a slow write can't undo a newer one.
+    const write = this.saving.then(() => this.vault.write('config', new TextEncoder().encode(config)))
+    this.saving = write.catch(() => {})
+    await write
   }
+
+  private saving: Promise<void> = Promise.resolve()
 
   private async download(url: string, headers: Record<string, string>, kind: 0 | 1, on: (count: number, bytes: number) => void) {
     let response: Response
@@ -105,7 +111,7 @@ export class WasmEngine implements Engine {
     } catch {
       throw new Error("Coax couldn't reach the source. Check the connection.")
     }
-    if (!response.ok) throw new Error((await this.failure(response.status, '', false, true)).message)
+    if (!response.ok) throw new Error((await this.failure(response.status, await page(response, 2048).catch(() => ''), false, true)).message)
     const reader = response.body!.getReader()
     const pending: Promise<void>[] = []
     let bytes = 0
@@ -215,7 +221,8 @@ export class WasmEngine implements Engine {
   async open(channel: string, options: OpenOptions): Promise<OpenedStream> {
     const info = await this.core<StreamInfo>('host.stream', { id: channel })
     // Every link with the preferred player first, then with the next one.
-    const choices = this.players.flatMap((player) => info.urls.map((url) => ({ player, url })))
+    const urls = options.spare && info.spares.length ? info.spares : info.urls
+    const choices = this.players.flatMap((player) => urls.map((url) => ({ player, url })))
     const attempt = options.attempt ?? 0
     const choice = attempt < choices.length && choices[((options.first ?? 0) + attempt) % choices.length]
     if (!choice) throw new StreamFailure('format', "This device can't play the channel's video format.")
@@ -226,8 +233,9 @@ export class WasmEngine implements Engine {
     // player can't, and reads hosts a page may not. HLS playlists stay direct:
     // their links are relative to the source.
     const relayed = kind === 'ts' ? await this.net.relay?.(choice.url, headers, 'video/mp2t') : null
-    const status = relayed ? () => fetch(`${relayed}/status`).then((r) => r.text()).then(Number) : undefined
-    return { token: channel, player: choice.player, url: relayed || choice.url, headers, othersOpen: options.othersOpen, kind, status }
+    const status = relayed ? () => fetch(`${relayed}/status`).then((r) => r.json() as Promise<{ status: number; said: string }>) : undefined
+    const facts = relayed ? () => fetch(`${relayed}/facts`).then((r) => r.json() as Promise<Facts>) : undefined
+    return { token: channel, player: choice.player, url: relayed || choice.url, headers, othersOpen: options.othersOpen, kind, status, facts }
   }
 
   /** The player has let go already; give the source a moment to notice. */

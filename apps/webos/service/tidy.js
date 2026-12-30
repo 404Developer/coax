@@ -28,6 +28,9 @@ function isTransport(data) {
   return false
 }
 
+/** Sent through with the data: what follows is from a new connection. */
+const JOINED = Buffer.alloc(0)
+
 function tidy() {
   const cx = load()
   if (!cx) return null
@@ -51,8 +54,12 @@ function tidy() {
     handle = 0
   }
 
-  return new Transform({
+  const repairing = new Transform({
     transform(chunk, _, done) {
+      if (chunk === JOINED) {
+        if (handle) cx.cx_tidy_rejoin(handle)
+        return done()
+      }
       if (!known) {
         head = Buffer.concat([head, chunk])
         if (head.length < HEAD) return done()
@@ -80,6 +87,10 @@ function tidy() {
       done(error)
     },
   })
+  /** Whether this turned out to be a stream that can be joined again. */
+  repairing.transport = () => handle !== 0
+  return repairing
 }
 
+tidy.JOINED = JOINED
 module.exports = tidy

@@ -15,7 +15,7 @@ links, and it isn't tied to any provider.
 - **Connection limits per source**, so previews never use up the streams your plan allows
 - **Search** across channels and the next 24 hours of programmes
 - **Several sources at once**, each with its own guide links, refresh times and limits
-- **Send your sources** to a TV or another computer, with no typing there
+- **Send your sources** from any device to another, TV or computer, with no typing there
 - **PIN lock** for whole sources or single categories
 - **Last channel:** one press flips between two channels
 - **Sleep timer** that stops playing when you've dozed off. It's off until you turn it on
@@ -88,24 +88,27 @@ file has no end date to show.
 Links are as good as passwords. Coax stores them encrypted, shows them masked and leaves them out of
 logs and error messages. [How that works](docs/architecture.md#private-links).
 
-### Copy sources to a TV or another computer
+### Copy sources to another device
 
 ![The TV showing a six-digit code to type on the computer](docs/images/pair-tv.jpg)
 
 1. On a TV, open Coax. Any screen will do. On a computer, open **Settings > Sources** and choose
-   **Get from a computer**. A new Coax has that button on its first screen, too.
-2. On the computer that has the sources, open **Settings > Sources**, choose **Send to a device** and
-   pick the other one.
+   **Get from a device**. A new Coax has that button on its first screen, too.
+2. On the TV or computer that has the sources, open **Settings > Sources** and choose **Send to a device**. With
+   more than one source, tick those you want to send. Then pick the other device.
 3. The other one shows a six-digit code. Type it where the sources are.
 
-It then loads the channels by itself. Windows and Mac can send to each other both ways. TVs only receive.
+It then loads the channels by itself, and the guides after them. Sources that are turned off aren't ticked to
+begin with; one you send anyway is turned on at the other end. Every version can send to every other, TVs
+included. On a TV you type the code with the number keys or on the screen.
 
-![Choosing between a TV and a laptop to send the sources to](docs/images/send.png)
+![Choosing which sources to send](docs/images/send.png)
 
 **From one Windows PC to another,** also choose **Let Windows PCs find this one** on the PC that gets the
 sources. Windows asks once whether to allow that, which can need an administrator.
 
-Both devices need to be on the same network. Copying to a computer needs Coax 0.3.1 or newer on both.
+Both devices need to be on the same network. Copying to a computer needs Coax 0.3.1 or newer on both, and
+copying from a TV needs 0.3.2 on the TV.
 Later changes aren't sent by themselves: send again and the copy is updated. Sources that were added on
 the other device stay. [How links are protected on the way](docs/architecture.md#pairing).
 
@@ -152,6 +155,22 @@ Windows and Macs can't play every format, so Coax converts what yours can't. The
 
 To see the reason as well, turn on **Explain conversions** in **Settings > Viewing**. It's off to begin with.
 
+## When a channel stutters or breaks off
+
+Coax joins the channel again by itself. A short break goes unseen, because Coax plays what it has in hand
+meanwhile. In a longer one the last picture stays up for half a minute, and Coax keeps trying, less and less
+often, until the channel is back or you choose another. A channel that never starts is given up after a few tries.
+
+A channel that keeps running dry gets a larger buffer, so it plays up to ten seconds further behind live.
+Coax forgets that when the channel behaves again.
+
+Two settings under **Settings > Viewing** are off to begin with:
+
+- **Playback information** shows the picture rate, dropped pictures, buffer and reconnections over the
+  channel. It never shows your links, so a photo of it is safe to share.
+- **Match the screen to the channel** (Android TV) sets the TV to the channel's own picture rate in full
+  screen, for smoother motion. The screen goes black for a moment when it changes.
+
 ## Updates
 
 Coax looks for a new version once a day and puts a dot on **Settings** when there is one. Open
@@ -166,7 +185,7 @@ can be turned off there.
 - **LG TVs:** on a rooted TV the Homebrew Channel does the update. On others Coax tells you there is a new
   version, and you install it the way you did the first time.
 
-Versions up to 0.3.0 can't do this: install 0.3.1 over them by hand.
+Versions up to 0.3.0 can't do this: install the newest one over them by hand.
 
 ## Watch several channels at once
 

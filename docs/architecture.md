@@ -20,9 +20,11 @@ tools/mock-provider demo provider with real connection limits
 
 ### Streams that arrive in a state
 
-Some sources cut and rejoin a channel on the way. On Windows, Mac and LG, `crates/coax-core/src/tstidy.rs` puts
-right what players can't cope with, before the player or FFmpeg sees it. A healthy stream passes through
-unchanged.
+Some sources cut and rejoin a channel on the way. `crates/coax-core/src/tstidy.rs` puts right what players
+can't cope with, before the player or FFmpeg sees it. A healthy stream passes through unchanged. Android has
+no Rust in it, so `Tidy.kt` is the same thing in Kotlin. `tests/vectors/tidy.gz` holds streams and the answers
+of the Rust version, and both are tested against it: after a change, run the core's tests once with
+`COAX_VECTORS=1` to write it again.
 
 - **Lost bytes:** packets no longer start where they should. It finds the next one.
 - **A clock that jumps,** because a piece was left out or the source started over. The hole is closed, by the
@@ -32,8 +34,41 @@ unchanged.
   that matches the picture, so nothing plays. What arrives together belongs together, so the sound goes back
   to the distance it had before.
 
-Pieces the source never sent can't be brought back. After running dry, the player gathers two seconds
-before it goes on, so that it stops less often.
+Pieces the source never sent can't be brought back.
+
+### When a channel breaks off
+
+There are two layers, and the viewer only notices the second.
+
+1. **Below the player.** Whoever fetches the stream (`proxy.rs`, `relay.js`, `LiveSource.kt`) joins the source
+   again after 1, 2 and 4 seconds, also when it has sent nothing for 10. The player goes on with what it has in
+   hand. The repair above starts the new connection at a whole picture and carries its clock on. A source that
+   refuses isn't asked again here.
+2. **In `manager.ts`.** The player closes and its last picture stays up, for 30 seconds at most, to spare OLED
+   screens. Coax tries again after 1 second, then less and less often, up to once a minute, without giving up. Every other
+   try uses the HLS form of the link, if the account has one. A refusal is tried once more, a refused login never.
+   The system saying that the network is back starts a try at once.
+
+The old connection always closes before the next one opens. A channel that has never played gives up after four retries.
+
+### How much is kept in hand
+
+`ui/src/playback/cushion.ts` decides, for each channel, how much to gather after running dry: 2, 4, 6 and then
+8 seconds, or a little more than the longest silence of the source, up to 10. Ten calm minutes take one step back.
+A player stops for at most 4 seconds of it and gains the rest by playing 3% slower, at the same pitch. LG's own
+player offers no say in this, so there it only counts for the second channel and the Media Source player.
+
+### Interlaced channels
+
+The TVs' players deal with these. On Windows and Mac `ui/src/playback/smooth.ts` draws them over the video with
+WebGL, each half of a picture in its turn, so nothing has to be converted. The proxy finds out from the stream
+itself (`crates/coax-core/src/avc.rs`, H.264 only). It stops while the
+picture is shown well below its own size, as in the corner player, where no comb is seen.
+
+### The screen's own rate
+
+`Rate.kt` picks the mode in which every picture of a channel stays up equally long, at the size the screen
+has now, for a channel in full screen. It changes nothing for a difference of one picture in a thousand.
 
 ### When a stream is converted
 
@@ -189,24 +224,25 @@ the sources, not in them, so saving, sending or receiving a source can't drop on
 
 ## Pairing
 
-A computer copies its sources to a TV or another computer on the same network.
+A TV or computer copies its sources to another one on the same network.
 
 1. The sender broadcasts `coax-pair-1` to UDP port 26290 once a second while its panel is open.
 2. A TV with Coax on screen answers with its name and a TCP port. The sender connects to it.
 3. The receiver shows a six-digit code, the viewer types it on the sender, and the sources are sent.
 
 Windows blocks programs that wait for a connection unless the viewer allows them, but lets answers to a
-broadcast in for a few seconds. So Windows PCs only call out, and between computers it works both ways round:
+broadcast in for a few seconds. So Windows PCs only call out, and it has to work both ways round:
 
 | Sends | Receives | Who finds whom |
 | --- | --- | --- |
-| Windows or Mac | TV | The sender calls and the TV answers |
+| Anything | TV | The sender calls and the TV answers |
 | Windows | Mac | The sender calls and the Mac answers |
-| Mac | Windows | The receiver broadcasts `coax-take-1`, the Mac answers, and the receiver connects and waits to be chosen |
-| Mac | Mac | Both of the above; whichever is first |
+| Mac or TV | Windows | The receiver broadcasts `coax-take-1`, the sender answers, and the receiver connects and waits to be chosen |
+| Mac or TV | Mac | Both of the above; whichever is first |
 | Windows | Windows | Neither may wait, until the viewer lets the receiver. Windows then asks, and it works like a Mac |
 
 Whoever connects, the conversation is the same. A computer listens only while the viewer has the panel open.
+A TV can always be found while Coax is on screen, except while it looks for devices itself.
 
 The code is never sent. Both sides turn it into a key with SPAKE2 (`crates/coax-core/src/pair.rs`), and
 the sources travel under AES-256-GCM. So:
@@ -217,12 +253,17 @@ the sources travel under AES-256-GCM. So:
 - Anyone on the network can make the code appear on a TV that has Coax open. Without seeing the screen
   they get no further.
 
-The receiving shells carry lines of text and know nothing else: `Pairing.kt` on Android, `pair.js` in the
-webOS service and `receive.rs` on computers. `PairDesk` in `ui/src/pair.ts` holds the receiver's side of
-the conversation for all of them. The messages are listed in `apps/desktop/src/pair.rs`, and
-`near.rs` beside it does the finding. TVs listen only while Coax is on screen.
+The shells find devices, carry lines of text and know nothing else: `Pairing.kt` on Android and `pair.js` in
+the webOS service for both directions, `receive.rs` for receiving on computers. `ui/src/pair.ts` holds both
+sides of the conversation: `PairDesk` receives, on every version, and `Giver` sends, on TVs. Computers send
+from `apps/desktop/src/pair.rs`, which also lists the messages, and `near.rs` beside it does the finding. The
+sources are locked and unlocked in the core for all of them (`give`, `given` and `receive` in `api.rs`).
 
-Sources keep their ids, so sending them again updates them. Sources that are turned off aren't sent.
+The sender chooses which sources go. They keep their ids, so sending them again updates them. A source with a
+new id but the same kind and link as one the receiver already has takes that one's place. Sources sent together
+are never merged with each other, even with the same link.
+
+TVs load one source at a time, so the channels of every new source come before the first guide.
 
 ## Adding a kind of source
 

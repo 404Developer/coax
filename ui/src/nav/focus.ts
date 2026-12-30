@@ -106,9 +106,9 @@ export function move(direction: Direction): boolean {
       if (s !== null && s < bestScore) [best, bestScore] = [el, s]
     }
   }
-  // Entering a set of choices lands on the current one, not on whatever is below.
-  const choices = sideways ? null : best?.closest<HTMLElement>('[role="radiogroup"]')
-  const chosen = choices && !choices.contains(from) ? choices.querySelector<HTMLElement>('[data-f][aria-checked="true"]') : null
+  // Entering a set of choices lands on the current one, and entering a row of buttons on its main one.
+  const entered = sideways ? null : best?.closest<HTMLElement>('[role="radiogroup"], .buttons[data-nav="row"]')
+  const chosen = entered && !entered.contains(from) ? entered.querySelector<HTMLElement>('[role="radio"][data-f][aria-checked="true"], [data-f][data-default]:not([disabled])') : null
   return best ? focus(chosen ?? best) : false
 }
 

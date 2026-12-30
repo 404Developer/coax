@@ -1,7 +1,8 @@
 // Android TV: ExoPlayer in native views, driven over a small JavaScript bridge.
 
 import { StreamFailure, type FailureKind, type OpenedStream } from '../engine/types'
-import type { Backend, Layout, Media, MediaEvents, MediaState } from './manager'
+import { Cushion } from './cushion'
+import type { Backend, Layout, Media, MediaEvents, MediaState, Stats, Still } from './manager'
 import type { Role } from './ledger'
 import type { Classify } from './mse'
 
@@ -16,7 +17,14 @@ export interface NativeBridge {
   live(id: number): void
   select(id: number, kind: string, track: string | null): void
   close(id: number): void
+  hold(id: number): void
+  drop(id: number): void
+  cushion(id: number, milliseconds: number): void
+  match(on: boolean): void
   pairing(on: boolean): void
+  giving(): void
+  deviceName(): string
+  pairOpen(caller: number, address: string, port: number): void
   pairSend(caller: number, line: string): void
   pairClose(caller: number): void
   update(url: string): void
@@ -57,6 +65,14 @@ class AndroidMedia implements Media {
   private placed = ''
   private frame = 0
   private closing: (() => void) | null = null
+  private started = false
+  /** Its last picture stays up after it has closed. */
+  private held = false
+  private cushion: Cushion
+  private last: Partial<Stats> = {}
+  /** The longest silence it has reported, and what the player was told to save up. */
+  private quiet = 0
+  private saved = 0
 
   constructor(
     private id: number,
@@ -64,17 +80,39 @@ class AndroidMedia implements Media {
     private stream: OpenedStream,
     private events: MediaEvents,
     private classify: Classify,
-  ) {}
+  ) {
+    this.cushion = new Cushion(stream.channel)
+  }
 
-  receive(type: string, data: Partial<MediaState> & { status?: number; body?: string; kind?: FailureKind; message?: string }) {
+  receive(type: string, data: Partial<MediaState> & { status?: number; body?: string; kind?: FailureKind; message?: string; stats?: Partial<Stats> & { quiet?: number } }) {
     if (type === 'closed') return this.closing?.()
     if (this.closing) return
-    if (type === 'playing') this.events.playing()
-    else if (type === 'state') this.events.state(data)
+    if (type === 'playing') {
+      this.started = true
+      this.events.playing()
+    } else if (type === 'state') {
+      const { stats, ...state } = data
+      if (stats) {
+        const { quiet = 0, ...known } = stats
+        this.last = known
+        if (quiet > this.quiet) this.cushion.silence(this.quiet = quiet)
+        this.save()
+      }
+      this.events.state(state)
+    } else if (type === 'dry') {
+      this.cushion.dry()
+      this.save()
+      this.events.state({ buffering: true })
+    }
     else if (type === 'failed') {
       if (data.kind) this.events.failed(new StreamFailure(data.kind, data.message ?? 'The channel stopped.'))
       else void this.classify(data.status ?? 0, this.stream.othersOpen, data.body).then((failure) => this.events.failed(failure))
     }
+  }
+
+  private save() {
+    const { size } = this.cushion
+    if (size !== this.saved) this.native.cushion(this.id, (this.saved = size) * 1000)
   }
 
   attach(host: HTMLElement, layout: Layout) {
@@ -87,7 +125,7 @@ class AndroidMedia implements Media {
 
   /** Native views don't follow the page, so report the host's position. */
   private track = () => {
-    if (!this.host || this.closing) return
+    if (!this.host || (this.closing && !this.held)) return
     const r = this.host.getBoundingClientRect()
     const scale = 1 / window.innerWidth
     const box = [r.left * scale, r.top * scale, r.width * scale, r.height * scale] as const
@@ -108,14 +146,31 @@ class AndroidMedia implements Media {
   live() { this.native.live(this.id) }
   select(kind: 'audio' | 'subtitles', track: string | null) { this.native.select(this.id, kind, track) }
 
-  close() {
+  stats(): Stats { return { player: "Android's player", ...this.last, cushion: this.cushion.size } }
+
+  still(): Still | null {
+    this.held = this.started
+    return this.held ? { attach: (host, layout) => this.attach(host, layout), close: () => this.letGo() } : null
+  }
+
+  private letGo() {
+    this.held = false
     cancelAnimationFrame(this.frame)
     cutHole(this.id, null)
+    this.native.drop(this.id)
+  }
+
+  close() {
+    if (!this.held) {
+      cancelAnimationFrame(this.frame)
+      cutHole(this.id, null)
+    }
     return new Promise<void>((resolve) => {
       const done = () => { clearTimeout(timer); open.delete(this.id); resolve() }
       const timer = setTimeout(done, 2000)
       this.closing = done
-      this.native.close(this.id)
+      if (this.held) this.native.hold(this.id)
+      else this.native.close(this.id)
     })
   }
 }

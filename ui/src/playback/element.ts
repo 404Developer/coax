@@ -1,12 +1,31 @@
 // Shared behaviour of players built on a <video> element.
 
-import { StreamFailure } from '../engine/types'
-import type { Layout, Media, MediaEvents, Track } from './manager'
+import { StreamFailure, type OpenedStream } from '../engine/types'
+import { Silence, type Cushion } from './cushion'
+import type { Layout, Media, MediaEvents, Stats, Still, Track } from './manager'
+import { Smooth } from './smooth'
 
 /** A picture that hasn't moved for this long means the stream died quietly. */
 const STALL_MS = 15000
-/** Gathering a reserve never takes longer than this once there is something to show. */
+/** Gathering never takes longer than this once there is something to show. */
 const GATHER_MS = 6000
+/** Seconds to stop for at most. The rest of a larger cushion is made by playing
+ *  a little slower, which nobody hears and which gains two seconds a minute. */
+const GATHER = 4
+const SLOWER = 0.97
+
+/** A last picture that stays up while its channel is fetched again. */
+export class Held implements Still {
+  constructor(private picture: HTMLElement) {}
+
+  attach(host: HTMLElement, layout: Layout) {
+    this.picture.classList.toggle('media--cover', layout === 'cover' || layout === 'tile')
+    // Last, so on top of the player that is starting.
+    if (this.picture.parentElement !== host) host.append(this.picture)
+  }
+
+  close() { this.picture.remove() }
+}
 
 export abstract class ElementMedia implements Media {
   readonly video = document.createElement('video')
@@ -19,9 +38,15 @@ export abstract class ElementMedia implements Media {
   private ticks = 0
   private lastMove = Date.now()
   private ticker: ReturnType<typeof setInterval>
-  /** Seconds to have in hand before going on after running dry, so that a source
-   *  that hiccups doesn't stop and start all the time. 0 leaves it to the browser. */
-  protected reserve = 0
+  /** What to have in hand before going on after running dry, so that a source that
+   *  hiccups doesn't stop and start all the time. Without one it is up to the browser. */
+  protected cushion: Cushion | null = null
+  /** Running dry right after a jump forward says nothing about the source. */
+  private jumped = 0
+  /** For streams that come in one piece. A playlist's come with pauses in between. */
+  protected silence: Silence | null = null
+  private smooth: Smooth | null = null
+  protected abstract readonly player: string
   /** Since when it is holding back for that. */
   private gathering = 0
 
@@ -34,12 +59,15 @@ export abstract class ElementMedia implements Media {
     v.onplaying = () => this.begin()
     v.onwaiting = () => {
       events.state({ buffering: true })
-      if (!this.started || !this.reserve || !this.wantsPlay || this.gathering || this.ahead() > 0.5) return
+      if (!this.started || !this.cushion || !this.wantsPlay || this.gathering || this.ahead() > 0.5) return
+      if (Date.now() - this.jumped > 5000) this.cushion.dry()
       this.gathering = Date.now()
       v.pause()
     }
     v.onpause = () => { if (!this.closed) events.state({ paused: !this.wantsPlay }) }
     v.onplay = () => events.state({ paused: false })
+    // Live channels don't end, so this one has lost its source.
+    v.onended = () => this.fail(new StreamFailure('server', 'The stream ended.'))
     v.onerror = () => {
       if (this.closed || !v.error) return
       // Before the first picture this is a format the device rejects; later on
@@ -82,18 +110,51 @@ export abstract class ElementMedia implements Media {
       return this.fail(new StreamFailure('server', 'The stream stopped sending video.'))
     }
     if (!this.started) return
-    if (this.gathering && (!this.wantsPlay || this.ahead() >= this.reserve || (Date.now() - this.gathering > GATHER_MS && this.ahead() > 0.3))) this.gathering = 0
+    if (this.silence) this.cushion?.silence(this.silence.ended(this.span().end, Date.now()))
+    const want = this.cushion?.size ?? 0
+    if (this.gathering && (!this.wantsPlay || this.ahead() >= Math.min(want, GATHER) || (Date.now() - this.gathering > GATHER_MS && this.ahead() > 0.3))) this.gathering = 0
     // Moving a playing element between hosts can pause it.
     if (paused && this.wantsPlay && !this.gathering) this.run()
     const { start, end } = this.span()
+    if (this.cushion) {
+      const slow = this.video.playbackRate < 1
+      const short = end - currentTime < want - (slow ? 0 : 1)
+      if (short !== slow) this.video.playbackRate = short ? SLOWER : 1
+    }
     if (++this.ticks < 12 && this.wantsPlay) this.headStart = Math.max(this.headStart, end - currentTime)
     this.events.state({
-      behind: Math.max(0, Math.round(end - currentTime - this.headStart)),
+      behind: Math.max(0, Math.round(end - currentTime - Math.max(this.headStart, want + 1))),
       rewindable: Math.max(0, Math.floor(currentTime - start)),
       buffering: (this.video.readyState < 3 || !!this.gathering) && this.wantsPlay,
       soundOnly: this.video.videoWidth === 0 && currentTime - start > 3,
       ...this.tracks(),
     })
+  }
+
+  /** Draws an interlaced channel without its comb, where the host says it is one. */
+  protected async even(stream: OpenedStream) {
+    const fields = (await stream.facts?.().catch(() => null))?.picture?.fields
+    if (!fields || this.closed || this.smooth) return
+    this.smooth = Smooth.over(this.video, fields === 'bottomFirst')
+    if (!this.smooth) return
+    this.smooth.canvas.className = this.video.className
+    this.video.after(this.smooth.canvas)
+  }
+
+  stats(): Stats {
+    const { videoWidth: width, videoHeight: height } = this.video
+    const quality = this.video.getVideoPlaybackQuality?.()
+    // Some TVs' own players count nothing.
+    const counted = quality?.totalVideoFrames ? { pictures: quality.totalVideoFrames, dropped: quality.droppedVideoFrames } : {}
+    return { player: this.player, width, height, ...counted, ahead: this.ahead(), cushion: this.cushion?.size, smoothed: !!this.smooth }
+  }
+
+  still(): Still | null {
+    const { video } = this
+    if (!this.started || !video.videoWidth) return null
+    const canvas = Object.assign(document.createElement('canvas'), { width: video.videoWidth, height: video.videoHeight, className: 'media media--still' })
+    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+    return new Held(canvas)
   }
 
   protected tracks(): { audio?: Track[]; subtitles?: Track[] } {
@@ -102,8 +163,12 @@ export abstract class ElementMedia implements Media {
 
   attach(host: HTMLElement, layout: Layout) {
     this.video.classList.toggle('media--cover', layout === 'cover' || layout === 'tile')
-    // Same-task moves keep playback going.
-    if (this.video.parentElement !== host) host.appendChild(this.video)
+    // Same-task moves keep playback going. A held picture stays on top.
+    if (this.video.parentElement !== host) host.prepend(this.video)
+    if (this.smooth) {
+      this.smooth.canvas.className = this.video.className
+      if (this.smooth.canvas.parentElement !== host) this.video.after(this.smooth.canvas)
+    }
     if (this.wantsPlay) this.run()
   }
 
@@ -147,6 +212,7 @@ export abstract class ElementMedia implements Media {
   }
 
   live() {
+    this.jumped = Date.now()
     this.video.currentTime = Math.max(this.video.currentTime, this.span().end - 1.5)
     this.play()
   }
@@ -157,6 +223,7 @@ export abstract class ElementMedia implements Media {
     this.closed = true
     clearInterval(this.ticker)
     this.video.onerror = null
+    this.smooth?.close()
     this.release()
     this.video.removeAttribute('src')
     this.video.textContent = ''

@@ -1,7 +1,7 @@
 // Up to eight channels on screen and at most one preview, whatever the interface
 // asks for. One of the channels is in front: it is heard, and controls act on it.
 
-import { StreamFailure, type Engine, type OpenedStream } from '../engine/types'
+import { StreamFailure, type Engine, type Facts, type OpenedStream } from '../engine/types'
 import { ConnectionLedger, type Refusal, type Role } from './ledger'
 
 export interface Track { id: string; label: string; active: boolean }
@@ -28,6 +28,38 @@ export interface MediaState {
  */
 export type Layout = 'cover' | 'tile' | 'under' | 'over'
 
+/** For the information panel. What a player doesn't know, it leaves out. */
+export interface Stats {
+  player: string
+  width?: number
+  height?: number
+  /** Pictures since the start, and how many of them came too late to be shown. */
+  pictures?: number
+  dropped?: number
+  /** Seconds in hand, and how many it is after since the channel ran dry. */
+  ahead?: number
+  cushion?: number
+  formats?: string
+  /** An interlaced channel is drawn without its comb. */
+  smoothed?: boolean
+  /** The screen's own rate, where that follows the channel. */
+  screen?: number
+  /** Times it joined its source again by itself, where the player sees to that. */
+  joins?: number
+}
+
+export interface Info extends Stats, Partial<Facts> {
+  reconnects: number
+  /** Times it ran dry. */
+  dries: number
+}
+
+/** A channel's last picture, shown while the channel is fetched again. */
+export interface Still {
+  attach(host: HTMLElement, layout: Layout): void
+  close(): void
+}
+
 /** One playing stream on some platform's player. */
 export interface Media {
   attach(host: HTMLElement, layout: Layout): void
@@ -37,6 +69,9 @@ export interface Media {
   seek(seconds: number): void
   live(): void
   select(kind: 'audio' | 'subtitles', id: string | null): void
+  stats?(): Stats
+  /** Leaves its last picture behind when it closes, which comes next. */
+  still?(): Still | null
   close(): Promise<void> | void
 }
 
@@ -64,6 +99,8 @@ export interface MainState extends MediaState {
   phase: Phase
   channel: string | null
   error: { kind: StreamFailure['kind']; message: string } | null
+  /** It has been gone for a while, and is still being tried. */
+  away: boolean
   converted?: string
   why?: string
 }
@@ -79,7 +116,7 @@ export interface PreviewState {
 }
 
 /** Which link and player to use; kept while reconnecting. */
-interface How { convert?: boolean; reason?: string; attempt?: number; first?: number }
+interface How { convert?: boolean; reason?: string; attempt?: number; first?: number; spare?: boolean; refused?: boolean }
 
 interface Place { el: HTMLElement; layout: Layout }
 
@@ -97,9 +134,18 @@ interface Session {
   timer?: ReturnType<typeof setTimeout>
   /** Set once the session is ending; settles when its connection is free. */
   closed: Promise<void> | null
+  /** Times its source was joined again below the player, as last heard. */
+  joins: number
 }
 
-const RETRIES = [1000, 2500, 5000, 10000]
+/** Pauses before each new try. A channel that never started gets the first
+ *  four; one that was on gets the last one again and again until it is back. */
+const RETRIES = [1000, 2500, 5000, 10000, 20000, 30000, 60000]
+const FIRST_TRIES = 4
+/** Playing for this long makes the next break a new one. */
+const SETTLED = 15000
+/** A still picture is taken down after this, for the sake of the screen. */
+const HOLD = 30000
 const START_TIMEOUT = { main: 20000, tile: 20000, preview: 9000 }
 const ATTEMPTS = 4
 export const MAX_TILES = 8
@@ -108,7 +154,7 @@ const FAILED_PREVIEW_MEMORY = 60 * 1000
 
 const quiet: MediaState = { paused: false, buffering: true, soundOnly: false, silent: false, behind: 0, rewindable: 0, audio: [], subtitles: [] }
 
-const idle: MainState = { phase: 'idle', channel: null, error: null, converted: undefined, why: undefined, ...quiet }
+const idle: MainState = { phase: 'idle', channel: null, error: null, away: false, converted: undefined, why: undefined, ...quiet }
 
 /** A place on screen that plays one channel after another. */
 class Slot {
@@ -118,7 +164,48 @@ class Slot {
   host: Place | null = null
   /** Raised whenever the slot moves on, so that late answers are ignored. */
   ticket = 0
+  /** Whether the channel has been on, so that it is worth waiting for. */
+  played = false
+  reconnects = 0
+  dries = 0
+  private still: Still | null = null
+  private down?: ReturnType<typeof setTimeout>
+  /** Cuts short the pause before the next try. */
+  hurry: (() => void) | null = null
   constructor(readonly id: number) {}
+
+  /** Another channel, or the same one from the start. */
+  clear() {
+    this.played = false
+    this.reconnects = this.dries = 0
+    this.letGo()
+  }
+
+  /** Keeps the last picture of a player that is about to close. */
+  hold(media: Media | null) {
+    const still = media?.still?.()
+    if (!still) return
+    this.letGo()
+    this.still = still
+    this.down = setTimeout(() => this.letGo(), HOLD)
+    if (this.host) this.show(this.host)
+  }
+
+  show({ el, layout }: Place) { if (el.isConnected !== false) this.still?.attach(el, layout) }
+
+  letGo() {
+    clearTimeout(this.down)
+    this.still?.close()
+    this.still = null
+  }
+
+  pause(ms: number) {
+    return new Promise<void>((resolve) => {
+      const done = () => { clearTimeout(timer); this.hurry = null; resolve() }
+      const timer = setTimeout(done, ms)
+      this.hurry = done
+    })
+  }
 }
 
 export class PlaybackManager {
@@ -168,6 +255,8 @@ export class PlaybackManager {
       this.previewTicket++
       this.preview = { channel: null, playing: false, refusal: null }
       const old = slot.session
+      slot.clear()
+      slot.played = true
       slot.session = live
       slot.target = target
       live.role = 'main'
@@ -180,10 +269,32 @@ export class PlaybackManager {
       if (old) await this.end(old)
       return
     }
+    slot.clear()
     this.setSlot(slot, { ...idle, phase: 'opening', channel: target.id })
     // What was asked for comes first: its room is made before it asks for any.
     await Promise.all([this.stopPreview(), this.endSlot(slot)])
     await this.start(slot, target, ticket, 0, {})
+  }
+
+  /** The device is back on the network: whatever was waiting for that goes at once. */
+  online() {
+    for (const slot of this.slots) {
+      slot.hurry?.()
+      if (slot.state.phase !== 'failed' || slot.state.error?.kind !== 'offline' || !slot.target) continue
+      this.setSlot(slot, { phase: 'opening', buffering: true, error: null })
+      void this.start(slot, slot.target, ++slot.ticket, 0, {})
+    }
+  }
+
+  /** What there is to tell about the channel in front. */
+  async info(): Promise<Info | null> {
+    const { session, reconnects, dries } = this.front
+    const stats = session?.media?.stats?.()
+    if (!stats) return null
+    const facts = await session!.stream?.facts?.().catch(() => null)
+    // Those of a player that has gone are counted on in the slot.
+    session!.joins = Math.max(session!.joins, facts?.joins ?? stats.joins ?? 0)
+    return { ...stats, ...facts, formats: facts?.formats || stats.formats, reconnects: reconnects + session!.joins, dries }
   }
 
   retry() {
@@ -248,19 +359,32 @@ export class PlaybackManager {
 
   private slotEvents(session: Session, slot: Slot, ticket: number, tries: number, how: How = {}): MediaEvents {
     let attempts = tries
+    let since = 0
     const current = () => ticket === slot.ticket && slot.session === session && !session.closed
     return {
       playing: () => {
         if (!current()) return
-        attempts = 0
-        this.setSlot(slot, { phase: 'playing', buffering: false, error: null })
+        if (!since && tries) slot.reconnects++
+        since ||= Date.now()
+        slot.played = true
+        slot.letGo()
+        this.setSlot(slot, { phase: 'playing', buffering: false, error: null, away: false })
       },
-      state: (state) => { if (current()) this.setSlot(slot, state) },
+      state: (state) => {
+        if (!current()) return
+        if (state.buffering && !slot.state.buffering && slot.state.phase === 'playing' && !slot.state.paused) slot.dries++
+        this.setSlot(slot, state)
+      },
       failed: async (error) => {
         if (!current()) return
         const { target } = session
+        if (since && Date.now() - since > SETTLED) attempts = 0
+        if (since) slot.hold(session.media)
+        slot.reconnects += session.joins
         const wait = this.end(session)
         slot.session = null
+        // The other form of the link was only worth a try.
+        if (how.spare && (error.kind === 'format' || error.kind === 'missing')) error = new StreamFailure('server', error.message)
         if (error.kind === 'format') {
           // Try the next link, then conversion, before giving up.
           const attempt = (how.attempt ?? 0) + 1
@@ -269,19 +393,25 @@ export class PlaybackManager {
           if (!this.backend.converts && attempt < ATTEMPTS) return this.start(slot, target, ticket, attempts, { ...how, attempt })
           return ticket === slot.ticket ? this.failSlot(slot, error) : undefined
         }
-        const again = error.kind === 'server' || error.kind === 'offline' || (error.kind === 'limit' && attempts === 0)
-        if (!again || attempts >= RETRIES.length) {
+        // An account that is told no again and again gets locked, so that is asked
+        // once more at most. The source may still count the stream that broke off.
+        const refused = error.kind === 'limit'
+        const again = error.kind === 'server' || error.kind === 'offline' || (error.kind === 'missing' && slot.played) || (refused && !how.refused)
+        if (!again || (attempts >= FIRST_TRIES && !slot.played)) {
           await wait
           return ticket === slot.ticket ? this.failSlot(slot, error) : undefined
         }
-        this.setSlot(slot, { phase: 'retrying', buffering: true })
-        await Promise.all([wait, delay(error.kind === 'limit' ? 3000 : RETRIES[attempts])])
-        await this.start(slot, target, ticket, attempts + 1, how)
+        this.setSlot(slot, { phase: 'retrying', buffering: true, away: attempts >= FIRST_TRIES })
+        await Promise.all([wait, slot.pause(refused ? 3000 : RETRIES[Math.min(attempts, RETRIES.length - 1)])])
+        // Every other time, from the third on, another form of the link.
+        const spare = slot.played && attempts >= 2 && attempts % 2 === 0
+        await this.start(slot, target, ticket, attempts + 1, { ...how, spare, refused: refused || (how.refused && !since) })
       },
     }
   }
 
   private failSlot(slot: Slot, error: StreamFailure) {
+    slot.letGo()
     // Every player was tried, beside a channel that has the device's one sure decoder.
     if (error.kind === 'format' && this.slots.length > this.backend.decoders) error = new StreamFailure('format', "This device couldn't show another channel at the same time.", error.detail)
     this.setSlot(slot, { phase: 'failed', buffering: false, error: { kind: error.kind, message: error.message } })
@@ -299,6 +429,7 @@ export class PlaybackManager {
   private async endSlot(slot: Slot) {
     const { session } = slot
     slot.session = null
+    slot.clear()
     if (session) await this.end(session)
   }
 
@@ -312,6 +443,7 @@ export class PlaybackManager {
     if (!slot) return
     slot.host = { el, layout }
     slot.session?.media?.attach(el, layout)
+    slot.show(slot.host)
   }
 
   sound(volume: number, muted: boolean) {
@@ -416,7 +548,7 @@ export class PlaybackManager {
 
   private session(target: Target, role: Role, lease: number, slot: Slot | null): Session {
     const events = null as unknown as MediaEvents
-    return { target, role, slot, lease, events, stream: null, media: null, abort: new AbortController(), opening: Promise.resolve(), closed: null }
+    return { target, role, slot, lease, events, stream: null, media: null, abort: new AbortController(), opening: Promise.resolve(), closed: null, joins: 0 }
   }
 
   private async connect(session: Session, how: How) {
@@ -439,7 +571,8 @@ export class PlaybackManager {
       START_TIMEOUT[session.role],
     )
     const othersOpen = this.ledger.open(target.provider) > 1
-    session.opening = this.engine.open(target.id, { ...how, othersOpen }, session.abort.signal).then((stream) => { session.stream = stream })
+    const { refused: _, ...options } = how
+    session.opening = this.engine.open(target.id, { ...options, othersOpen }, session.abort.signal).then((stream) => { session.stream = Object.assign(stream, { channel: target.id }) })
     try {
       await session.opening
     } catch (error) {
@@ -474,5 +607,3 @@ export class PlaybackManager {
     return session.closed
   }
 }
-
-const delay = (ms: number) => new Promise((done) => setTimeout(done, ms))

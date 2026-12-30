@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -21,13 +22,16 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -44,14 +48,29 @@ private val MOVIE = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContent
 typealias Report = (id: Int, type: String, data: String) -> Unit
 
 /** The channels on screen and at most one preview, placed where the page says. */
-class Players(private val root: FrameLayout, private val web: View, private val report: Report) {
+class Players(private val root: FrameLayout, private val web: View, private val report: Report, private val tune: (Float?) -> Unit) {
     private val open = mutableMapOf<Int, Stream>()
     private val above = mutableSetOf<Int>()
+    /** Last pictures of channels that are being fetched again. */
+    private val held = mutableMapOf<Int, View>()
+    private val clock = Handler(Looper.getMainLooper())
+
+    /** Whether the screen follows the rate of the channel that fills it. */
+    var matching = false
+        set(value) { field = value; follow() }
+
+    /** Changing the screen blanks it, so it only goes back once nothing has filled it for a while. */
+    private fun follow() {
+        clock.removeCallbacksAndMessages(null)
+        val filling = open.values.find { it.fills }
+        val rate = filling?.rate
+        if (matching && filling != null) { if (rate != null) tune(rate) } else clock.postDelayed({ tune(null) }, if (matching) 5000 else 0)
+    }
 
     operator fun get(id: Int) = open[id]
 
     fun open(id: Int, url: String, kind: String, headers: String, main: Boolean) {
-        open[id] = Stream(root.context, id, url, kind == "hls", JSONObject(headers), main, report)
+        open[id] = Stream(root.context, id, url, kind == "hls", JSONObject(headers), main, report, ::follow)
     }
 
     /**
@@ -60,11 +79,15 @@ class Players(private val root: FrameLayout, private val web: View, private val 
      * its surface, and not every decoder survives being given another.
      */
     fun place(id: Int, layout: String, x: Float, y: Float, width: Float, height: Float) {
-        val stream = open[id] ?: return
-        val view = stream.view
+        val stream = open[id]
+        val view = stream?.view ?: held[id] ?: return
         val over = layout == "over"
-        stream.fit(layout == "cover" || width > 0.6f)
-        stream.watched = layout == "cover" || layout == "tile"
+        stream?.fit(layout == "cover" || width > 0.6f)
+        stream?.watched = layout == "cover" || layout == "tile"
+        if (stream != null && stream.fills != (layout == "cover")) {
+            stream.fills = layout == "cover"
+            follow()
+        }
         val unit = root.width.toFloat()
         val place = if (layout == "cover") {
             FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -79,17 +102,33 @@ class Players(private val root: FrameLayout, private val web: View, private val 
             view.bringToFront()
         } else if (!over && above.remove(id)) {
             web.bringToFront()
-            above.forEach { open[it]?.view?.bringToFront() }
+            above.forEach { (open[it]?.view ?: held[it])?.bringToFront() }
         }
     }
 
     fun close(id: Int) {
         above.remove(id)
-        open.remove(id)?.close()
+        open.remove(id)?.run { close(); drop() }
+        follow()
         report(id, "closed", "")
     }
 
-    fun closeAll() = open.keys.toList().forEach(::close)
+    /** Closes the channel, but leaves its last picture on screen. */
+    fun hold(id: Int) {
+        open.remove(id)?.let { it.close(); held[id] = it.view }
+        report(id, "closed", "")
+    }
+
+    fun drop(id: Int) {
+        above.remove(id)
+        held.remove(id)?.let(root::removeView)
+        follow()
+    }
+
+    fun closeAll() {
+        open.keys.toList().forEach(::close)
+        held.keys.toList().forEach(::drop)
+    }
 }
 
 /**
@@ -105,8 +144,23 @@ private class Patience(private val tries: Int) : DefaultLoadErrorHandlingPolicy(
     }
 }
 
+/** Starts fast, and after running dry waits for as much as this channel has shown to need. */
 @OptIn(UnstableApi::class)
-class Stream(context: Context, private val id: Int, url: String, private val hls: Boolean, headers: JSONObject, main: Boolean, private val report: Report) : Player.Listener {
+private class Thrift(most: Int, bytes: Int) :
+    DefaultLoadControl(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE), 15_000, 15_000, most, most, 800, 800, 2_500, 2_500, bytes, false, false, 0, false) {
+    @Volatile var cushion = 0L
+
+    override fun shouldStartPlayback(at: LoadControl.Parameters): Boolean {
+        val short = at.rebuffering && at.bufferedDurationUs < cushion * 1000 && SystemClock.elapsedRealtime() - at.lastRebufferRealtimeMs < 10_000
+        return !short && super.shouldStartPlayback(at)
+    }
+}
+
+@OptIn(UnstableApi::class)
+class Stream(
+    context: Context, private val id: Int, url: String, private val hls: Boolean, headers: JSONObject, main: Boolean,
+    private val report: Report, private val measured: () -> Unit,
+) : Player.Listener {
     val view = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
     private val frame = AspectRatioFrameLayout(context)
     private val subtitles = SubtitleView(context).apply { setUserDefaultStyle(); setUserDefaultTextSize() }
@@ -117,6 +171,16 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
     private var startedFrom = 0L
     private var frames = 0
     private var stuckFor = 0
+    private val load = Thrift(if (main) 50_000 else 20_000, if (main) C.LENGTH_UNSET else 16 shl 20)
+    private val notes = Notes()
+
+    /** Whether it is the one picture on the whole screen. */
+    var fills = false
+    /** Pictures a second, once enough have been seen. */
+    @Volatile var rate: Float? = null
+        private set
+    private val due = LongArray(48)
+    private var counted = 0
 
     init {
         val surface = SurfaceView(context)
@@ -125,21 +189,23 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
         view.addView(subtitles, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         frame.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
 
-        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(12_000).setReadTimeoutMs(20_000)
+        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(12_000).setReadTimeoutMs(12_000)
         val others = mutableMapOf<String, String>()
         for (name in headers.keys()) {
             if (name.equals("User-Agent", ignoreCase = true)) http.setUserAgent(headers.getString(name)) else others[name] = headers.getString(name)
         }
         http.setDefaultRequestProperties(others)
 
-        val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, if (main) 50_000 else 20_000, 800, 2_500)
-            // Several channels at once have to share the app's memory.
-            .setTargetBufferBytes(if (main) C.LENGTH_UNSET else 16 shl 20)
-            .build()
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true)).setLoadControl(load).build()
         player.addListener(this)
         player.setVideoSurfaceView(surface)
+        // On the player's own thread, for every picture.
+        player.setVideoFrameMetadataListener { time, _, _, _ ->
+            if (counted < due.size) {
+                due[counted++] = time
+                if (counted == due.size) Rate.measure(due)?.let { rate = it; clock.post(measured) } ?: run { counted = 0 }
+            }
+        }
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguage(Locale.getDefault().language)
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !main)
@@ -153,7 +219,7 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
         val flags = DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
         player.setMediaSource(
             if (hls) HlsMediaSource.Factory(http).setLoadErrorHandlingPolicy(Patience(3)).createMediaSource(item)
-            else ProgressiveMediaSource.Factory(http, DefaultExtractorsFactory().setTsExtractorFlags(flags)).setLoadErrorHandlingPolicy(Patience(0)).createMediaSource(item),
+            else ProgressiveMediaSource.Factory(DataSource.Factory { LiveSource(http, notes) }, DefaultExtractorsFactory().setTsExtractorFlags(flags)).setLoadErrorHandlingPolicy(Patience(0)).createMediaSource(item),
         )
         player.volume = 0f
         player.playWhenReady = true
@@ -186,9 +252,30 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
                 "behind" to (live / 1000).coerceAtLeast(0).let { if (it < 4) 0 else it },
                 // A raw transport stream can be paused, but not rewound.
                 "rewindable" to if (hls && player.isCurrentMediaItemSeekable) player.currentPosition / 1000 else 0,
+                "stats" to stats(),
             )
             clock.postDelayed(this, 1000)
         }
+    }
+
+    private fun stats() = JSONObject().apply {
+        val counters = player.videoDecoderCounters
+        val dropped = counters?.droppedBufferCount ?: 0
+        put("width", player.videoFormat?.width ?: 0)
+        put("height", player.videoFormat?.height ?: 0)
+        put("pictures", (counters?.renderedOutputBufferCount ?: 0) + dropped)
+        put("dropped", dropped)
+        put("ahead", player.totalBufferedDuration / 1000.0)
+        put("formats", listOfNotNull(name(player.videoFormat, "video"), name(player.audioFormat, "sound")).joinToString(", "))
+        put("joins", notes.joins)
+        put("repairs", notes.repairs)
+        put("quiet", notes.quiet / 1000.0)
+        view.display?.let { put("screen", it.refreshRate.toDouble()) }
+    }
+
+    private fun name(format: Format?, what: String): String? {
+        val type = format?.sampleMimeType?.substringAfter('/') ?: return null
+        return "${NAMES[type] ?: type.uppercase()} $what"
     }
 
     private fun begin() {
@@ -205,6 +292,7 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
     override fun onPlaybackStateChanged(state: Int) {
         // Radio channels never render a frame.
         if (state == Player.STATE_READY && !player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) begin()
+        if (state == Player.STATE_BUFFERING && started) send("dry")
         if (state == Player.STATE_ENDED) send("failed", "kind" to "server", "message" to "The stream ended.")
     }
 
@@ -291,6 +379,9 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
             .apply { if (large) clearVideoSizeConstraints() else setMaxVideoSize(1280, 720) }.build()
     }
 
+    /** Milliseconds to have in hand before going on, the next time it runs dry. */
+    fun cushion(most: Int) { load.cushion = most.toLong() }
+
     fun resume() = player.play()
 
     fun pause() = player.pause()
@@ -327,6 +418,14 @@ class Stream(context: Context, private val id: Int, url: String, private val hls
         clock.removeCallbacksAndMessages(null)
         player.removeListener(this)
         player.release()
-        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    fun drop() { (view.parent as? ViewGroup)?.removeView(view) }
+
+    private companion object {
+        val NAMES = mapOf(
+            "avc" to "H.264", "hevc" to "HEVC", "mpeg2" to "MPEG-2", "mp4a-latm" to "AAC", "ac3" to "Dolby Digital",
+            "eac3" to "Dolby Digital Plus", "eac3-joc" to "Dolby Atmos", "mpeg-L2" to "MP2", "mpeg" to "MP3", "opus" to "Opus",
+        )
     }
 }
