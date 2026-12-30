@@ -52,9 +52,9 @@ impl Ffmpeg {
         command
     }
 
-    /// The system's H.264 encoder uses the GPU when it can. Some editions of
-    /// Windows lack it, so check once and fall back to OpenH264.
-    async fn encoder(&self) -> &'static str {
+    /// The system's own H.264 encoder. Some editions of Windows lack it, so
+    /// check once and fall back to OpenH264.
+    pub async fn encoder(&self) -> &'static str {
         if cfg!(target_os = "macos") {
             return "h264_videotoolbox";
         }
@@ -71,7 +71,14 @@ impl Ffmpeg {
 
     pub async fn spawn(&self, input: Input<'_>, recipe: Recipe) -> std::io::Result<Child> {
         let mut command = self.command();
-        command.args(["-fflags", "+genpts+discardcorrupt", "-analyzeduration", "1500000", "-probesize", "3000000"]);
+        // No `discardcorrupt`: one lost packet would cost the whole picture, and
+        // the large ones that the rest build on nearly always lose one.
+        command.args(["-fflags", "+genpts", "-analyzeduration", "1500000", "-probesize", "3000000"]);
+        if recipe.video {
+            // The graphics card decodes, as it does for the player. FFmpeg's own decoder
+            // paints damaged parts magenta. `auto` falls back to it without a card.
+            command.args(["-hwaccel", "auto"]);
+        }
         match input {
             Input::Pipe { transport } => {
                 if transport {
@@ -90,7 +97,9 @@ impl Ffmpeg {
             if cfg!(target_os = "macos") {
                 command.args(["-realtime", "1", "-allow_sw", "1"]);
             }
-            command.args(["-b:v", "6M", "-maxrate", "8M", "-bufsize", "8M", "-g", "50"]);
+            // Joined between two whole pictures, FFmpeg takes a stream for one with
+            // 90,000 pictures a second, and Windows' encoder refuses to start.
+            command.args(["-fpsmax", "60", "-b:v", "6M", "-maxrate", "8M", "-bufsize", "8M", "-g", "50"]);
         } else {
             command.args(["-c:v", "copy"]);
         }

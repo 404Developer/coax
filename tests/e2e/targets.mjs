@@ -87,6 +87,23 @@ async function inBrowser(build, { exe = process.env.COAX_BROWSER ?? BROWSERS.fin
   return { open, shut, files: () => everyFile(profile), clean: () => { server?.close(); wipe(profile) } }
 }
 
+/** What Windows itself says about a program's window. It only looks. */
+function windowOf(pid) {
+  const script = `Add-Type -Namespace W -Name U -MemberDefinition '
+    [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+    [DllImport("user32.dll")] public static extern int GetWindowLongW(IntPtr h, int i);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr after, string c, IntPtr n);'
+  $h = [IntPtr]::Zero; $of = [uint32]0
+  do { $h = [W.U]::FindWindowExW([IntPtr]::Zero, $h, 'Tauri Window', [IntPtr]::Zero); [void][W.U]::GetWindowThreadProcessId($h, [ref]$of) } while ($h -ne [IntPtr]::Zero -and $of -ne ${pid})
+  if ($h -eq [IntPtr]::Zero) { exit 1 }
+  $r = New-Object W.U+R; [void][W.U]::GetWindowRect($h, [ref]$r)
+  @{ onTop = [bool]([W.U]::GetWindowLongW($h, -20) -band 8); away = [W.U]::IsIconic($h); left = $r.l; top = $r.t; width = $r.r - $r.l; height = $r.b - $r.t } | ConvertTo-Json -Compress`
+  return JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }))
+}
+
 async function inWindows({ pairPort, pairAs = '' } = {}) {
   // A port of their own keeps tests away from each other and from real TVs.
   pairPort ??= await freePort()
@@ -106,6 +123,7 @@ async function inWindows({ pairPort, pairAs = '' } = {}) {
       const page = await attach(port, (t) => t.url.includes('tauri.localhost'))
       // Tests hold a fixed layout whatever the screen scaling.
       await page.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 0, mobile: false })
+      page.window = () => windowOf(child.pid)
       return page
     },
     async shut(page) {
@@ -125,7 +143,7 @@ async function inWindows({ pairPort, pairAs = '' } = {}) {
 /** What a key types and its number on a Mac keyboard. */
 const MAC_KEYS = {
   ArrowUp: ['\uF700', 126], ArrowDown: ['\uF701', 125], ArrowLeft: ['\uF702', 123], ArrowRight: ['\uF703', 124], PageUp: ['\uF72C', 116], PageDown: ['\uF72D', 121],
-  Enter: ['\r', 36], Escape: ['\x1b', 53], Backspace: ['\x7f', 51], Tab: ['\t', 48], ' ': [' ', 49], '/': ['/', 44], f: ['f', 3], g: ['g', 5],
+  Enter: ['\r', 36], Escape: ['\x1b', 53], Backspace: ['\x7f', 51], Tab: ['\t', 48], ' ': [' ', 49], '/': ['/', 44], f: ['f', 3], g: ['g', 5], p: ['p', 35],
   ...Object.fromEntries([29, 18, 19, 20, 21, 23, 22, 26, 28, 25].map((code, digit) => [digit, [String(digit), code]])),
 }
 
@@ -183,6 +201,7 @@ async function onMac({ pairPort, pairAs = '' } = {}) {
         shot: async (file) => writeFileSync(file, Buffer.from(await (await ask('shot')).arrayBuffer())),
         close() {},
         buttons: async () => (await ask('buttons')).json(),
+        window: async () => (await ask('window')).json(),
       }
       await until('the page', () => page.eval(`document.readyState === 'complete'`))
       return page
@@ -222,7 +241,7 @@ async function asWebos(exe, codecs, { pairPort } = {}) {
   }`
   const app = await inBrowser('webos', { exe, file: true, before, codecs, args: codecs ? [] : ['--no-sandbox', '--disable-gpu'] })
   const hide = (page, hidden) => page.eval(`(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${hidden} }); document.dispatchEvent(new Event('visibilitychange')) })()`)
-  return { ...app, pairPort, decoders: 1, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
+  return { ...app, pairPort, decoders: 1, together: exe ? 1 : 2, leave: (page) => hide(page, true), comeBack: (page) => hide(page, false), clean: () => { server.close(); app.clean() } }
 }
 
 // ---- Android TV --------------------------------------------------------------

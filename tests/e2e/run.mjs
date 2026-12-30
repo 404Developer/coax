@@ -28,7 +28,7 @@ async function worker() {
       page = await app.open()
       const slug = name.replace(/\W+/g, '-')
       await run({
-        page, mock, kind, app, decoders: app.decoders, files: app.files, archive: app.archive, note: (line) => notes.push(line),
+        page, mock, kind, app, decoders: app.decoders, together: app.together ?? app.decoders, files: app.files, archive: app.archive, note: (line) => notes.push(line),
         shot: (label) => page.shot(`${shots}/${slug}-${label}.png`),
         restart: async () => { await app.shut(page); page = await app.open(); return page },
       })

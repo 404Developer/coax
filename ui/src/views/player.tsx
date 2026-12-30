@@ -7,14 +7,14 @@ import { onAction, type Action } from '../nav/keys'
 import type { TileState } from '../playback/manager'
 import { split } from '../playback/wall'
 import {
-  back, call, channelOn, clock, details, focusTile, front, lastChannel, lastWatched, main, modality, multi, muted, openGuide, openPicker, openPlayer, picking, platform, player, playing, previous,
+  back, call, channelOn, clock, details, enterPip, focusTile, front, lastChannel, lastWatched, main, modality, multi, muted, openGuide, openPicker, openPlayer, picking, platform, player, playing, previous,
   removeTile, revision, setDetails, setSolo, setVolume, solo, state, stopWatching, theatre, tiles, toggleFavourite, toggleMute, watch, zap,
 } from '../store'
 
 const HIDE_AFTER = 5000
 
 /** Every channel on screen, each in its own part of it. */
-const Wall = (props: { small?: boolean; children?: (tile: TileState) => JSX.Element }) => {
+export const Wall = (props: { small?: boolean; children?: (tile: TileState) => JSX.Element }) => {
   let root!: HTMLDivElement
   const [ratio, setRatio] = createSignal(16 / 9)
   const measure = () => { if (root.clientHeight) setRatio(root.clientWidth / root.clientHeight) }
@@ -234,7 +234,8 @@ export const Theatre = () => {
             <Button label="Remove" icon="close" onPress={() => { const t = tiles.find((x) => x.id === front()); if (t) removeTile(t) }} />
             <Button label={muted() ? 'Unmute' : 'Mute'} icon={muted() || state.prefs.volume === 0 ? 'muted' : 'volume'} kind="round" onPress={toggleMute} />
             <Volume />
-            <Button label="Mini player" icon="pip" kind="round" onPress={back} />
+            <Button label="Mini player" icon="mini" kind="round" onPress={back} />
+            <PipButton />
             <Show when={platform.fullscreen}><Button label="Full screen" icon="full" kind="round" onPress={() => void platform.fullscreen!.toggle()} /></Show>
           </div>
         </div>
@@ -255,6 +256,7 @@ export const Theatre = () => {
             <button type="button" class="live" classList={{ 'is-behind': main.behind > 8 }} tabindex="-1" onClick={() => player.control((m) => m.live())}>{main.behind > 8 ? `${main.behind} s behind` : 'Live'}</button>
             <Tags items={[channel()?.quality, main.converted, main.silent && 'No sound: format not supported here']} />
           </div>
+          <Show when={state.prefs.explainConversion && main.why}><p class="osd__why">{main.why}</p></Show>
           <h1>{current()?.title ?? channel()?.title}</h1>
           <p class="osd__when">{current() ? [span(current()!), current()!.episode].filter(Boolean).join(' · ') : channel()?.group}</p>
           <Meter value={current() ? progress(current()!, clock()) : 1} knob={!!current()} />
@@ -268,7 +270,8 @@ export const Theatre = () => {
               <Show when={main.audio.length > 1}><Button label="Audio" icon="audio" kind="round" onPress={() => setMenu('audio')} /></Show>
               <Button label={muted() ? 'Unmute' : 'Mute'} icon={muted() || state.prefs.volume === 0 ? 'muted' : 'volume'} kind="round" onPress={toggleMute} />
               <Volume />
-              <Button label="Mini player" icon="pip" kind="round" onPress={back} />
+              <Button label="Mini player" icon="mini" kind="round" onPress={back} />
+              <PipButton />
               <Button label={channel()?.favourite ? 'Saved' : 'Save channel'} icon="heart" kind="round" active={channel()?.favourite} onPress={() => void toggleFavourite(channel())} />
               <Button label="TV guide" icon="guide" kind="round" onPress={openGuide} />
               <Show when={platform.fullscreen}><Button label="Full screen" icon="full" kind="round" onPress={() => void platform.fullscreen!.toggle()} /></Show>
@@ -297,6 +300,9 @@ export const Theatre = () => {
   )
 }
 
+/** The one inside Coax is the mini player; this one stays on top of everything else. */
+const PipButton = () => <Show when={platform.pip}><Button label="Picture in picture" icon="pip" kind="round" onPress={() => void enterPip()} /></Show>
+
 const Volume = () => (
   <Show when={!platform.tv}>
     <input class="volume" type="range" min="0" max="1" step="0.05" aria-label="Volume" value={muted() ? 0 : state.prefs.volume} onInput={(e) => void setVolume(Number(e.currentTarget.value))} />
@@ -317,8 +323,9 @@ export const Dock = () => {
       <div class="dock__bar">
         <span><b>{playing()?.title}{multi() && ` and ${tiles.length - 1} more`}</b><Show when={modality() === 'keys' && !previous()}><small>Back stops it</small></Show></span>
         <Show when={modality() === 'pointer'}>
-          <button type="button" tabindex="-1" aria-label={muted() ? 'Unmute' : 'Mute'} onClick={toggleMute}>{muted() ? 'Unmute' : 'Mute'}</button>
-          <button type="button" tabindex="-1" aria-label="Stop" onClick={stopWatching}>Stop</button>
+          <button type="button" tabindex="-1" aria-label={muted() ? 'Unmute' : 'Mute'} title={muted() ? 'Unmute' : 'Mute'} onClick={toggleMute}><Icon name={muted() || state.prefs.volume === 0 ? 'muted' : 'volume'} /></button>
+          <Show when={platform.pip}><button type="button" tabindex="-1" aria-label="Picture in picture" title="Picture in picture" onClick={() => void enterPip()}><Icon name="pip" /></button></Show>
+          <button type="button" tabindex="-1" aria-label="Stop" title="Stop" onClick={stopWatching}><Icon name="close" /></button>
         </Show>
       </div>
     </aside>

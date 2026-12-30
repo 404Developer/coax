@@ -32,6 +32,8 @@ export class ConnectionLedger {
     private clock: () => number = Date.now,
     /** Providers notice a closed stream a moment late. */
     private settleMs = 400,
+    /** Channels that may share the screen, which can be more than is certain to work. */
+    private together = decoders,
   ) {}
 
   max(source: string) { return this.limits(source).max }
@@ -55,9 +57,10 @@ export class ConnectionLedger {
     return null
   }
 
-  private fits(source: string) {
+  private fits(source: string, role: Role) {
     const { max } = this.limits(source)
-    return this.leases.size < this.decoders && (max === 0 || this.open(source) < max)
+    // A channel on its own waits until the one before it has let go of the decoder.
+    return this.leases.size < (role === 'tile' ? this.together : this.decoders) && (max === 0 || this.open(source) < max)
   }
 
   /**
@@ -67,7 +70,7 @@ export class ConnectionLedger {
   async take(source: string, role: Role, timeoutMs = 4000): Promise<number | null> {
     if (role === 'preview') return this.refusal(source) === null ? this.add(source, role) : null
     const deadline = this.clock() + timeoutMs
-    while (!this.fits(source)) {
+    while (!this.fits(source, role)) {
       const left = deadline - this.clock()
       if (left <= 0) return null
       await new Promise<void>((resolve) => {

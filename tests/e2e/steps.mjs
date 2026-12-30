@@ -36,7 +36,7 @@ export async function fill(page, label, value) {
 
 /** The state of a page's own <video>. Safari's engine counts no sound; that it took the track must do. */
 export const video = (page, selector) => page.eval(`(() => {
-  const v = document.querySelector(${JSON.stringify(selector + ' video')})
+  const v = document.querySelector(${JSON.stringify(`${selector} video, ${selector} canvas`)})
   if (!v) return null
   const q = v.getVideoPlaybackQuality && v.getVideoPlaybackQuality()
   return { time: v.currentTime, width: v.videoWidth, height: v.videoHeight, muted: v.muted, frames: q ? q.totalVideoFrames : 0, sound: v.webkitAudioDecodedByteCount || (v.audioTracks || []).length }
@@ -44,9 +44,22 @@ export const video = (page, selector) => page.eval(`(() => {
 
 /** Every picture of a wall of channels, in order. */
 export const walls = (page) => (page.walls ? page.walls() : page.eval(`[].slice.call(document.querySelectorAll('.theatre .tile')).map((t) => {
-  const v = t.querySelector('video')
+  const v = t.querySelector('video, canvas')
   return v ? { time: v.currentTime, width: v.videoWidth, muted: v.muted || v.volume === 0 } : { time: 0, width: 0, muted: true }
 })`))
+
+/** Listens to a page's own <video> for a while: the loudest it gets, from 0 to 1. */
+export async function loudness(page, selector, seconds = 3) {
+  await page.eval(`(() => {
+    const context = new AudioContext(), ear = context.createAnalyser(), wave = new Float32Array(ear.fftSize)
+    context.createMediaElementSource(document.querySelector(${JSON.stringify(`${selector} video`)})).connect(ear)
+    ear.connect(context.destination)
+    window.loudest = 0
+    setInterval(() => { ear.getFloatTimeDomainData(wave); for (const x of wave) if (x > window.loudest) window.loudest = x }, 40)
+  })()`)
+  await sleep(seconds * 1000)
+  return page.eval('window.loudest')
+}
 
 /** Waits until decoded frames and the clock both advance, and returns the state. */
 export async function moving(page, selector, timeout = 20000) {

@@ -21,5 +21,6 @@ pub mod pair;
 pub mod redact;
 pub mod snapshot;
 pub mod tsprobe;
+pub mod tstidy;
 
 pub use api::Core;

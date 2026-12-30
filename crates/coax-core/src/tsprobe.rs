@@ -19,6 +19,25 @@ pub enum Codec {
     Other,
 }
 
+impl Codec {
+    /// The name on the box.
+    pub fn name(self) -> &'static str {
+        match self {
+            Codec::H264 => "H.264",
+            Codec::Hevc => "HEVC",
+            Codec::Mpeg2 => "MPEG-2",
+            Codec::Aac => "AAC",
+            Codec::AacLatm => "AAC (LATM)",
+            Codec::Ac3 => "Dolby Digital",
+            Codec::Eac3 => "Dolby Digital Plus",
+            Codec::Mp2 => "MP2",
+            Codec::Dts => "DTS",
+            Codec::Opus => "Opus",
+            Codec::Other => "unusual",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Probe {
     pub video: Option<Codec>,
@@ -30,9 +49,11 @@ const PACKET: usize = 188;
 
 /// Offset of the first transport packet, if this looks like a transport stream.
 pub fn sync_offset(data: &[u8]) -> Option<usize> {
-    (0..PACKET.min(data.len())).find(|&at| {
-        let marks = data[at..].iter().step_by(PACKET).take(4);
-        marks.len() >= 3 && marks.clone().all(|b| *b == 0x47)
+    // Usually within the first packet. A source that joins two pieces there
+    // starts with more to skip, so look on, but ask for more proof.
+    (0..data.len()).find(|&at| {
+        let marks = data[at..].iter().step_by(PACKET).take(5);
+        marks.len() >= if at < PACKET { 3 } else { 5 } && marks.clone().take(if at < PACKET { 4 } else { 5 }).all(|b| *b == 0x47)
     })
 }
 
@@ -178,6 +199,20 @@ mod tests {
         assert_eq!((p.video, p.audio), (Some(Codec::Hevc), vec![Codec::Eac3, Codec::Ac3]));
         let p = probe(&stream(&[(0x02, &[]), (0x03, &[])]));
         assert_eq!((p.video, p.audio), (Some(Codec::Mpeg2), vec![Codec::Mp2]));
+    }
+
+    #[test]
+    fn looks_past_a_join_at_the_start() {
+        let good = stream(&[(0x1b, &[]), (0x0f, &[])]);
+        // The tail of one piece, cut short, and then the next.
+        let mut data = vec![0x47];
+        data.resize(PACKET * 2 + 31, 0x11);
+        data[PACKET] = 0x47;
+        let from = data.len() + 5;
+        data.extend(&good);
+        data.extend(packet(0x1fff, &[]));
+        assert_eq!(sync_offset(&data), Some(from));
+        assert!(probe(&data[from..]).complete);
     }
 
     #[test]

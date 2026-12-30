@@ -6,6 +6,7 @@ const https = require('https')
 const crypto = require('crypto')
 const { URL } = require('url')
 const pairing = require('./pair')
+const tidy = require('./tidy')
 
 function relay(pairPort) {
   // Only a page that was told the key can use the relay.
@@ -123,11 +124,16 @@ function relay(pairPort) {
       link.status = reply.statusCode
       // Compressed data is passed on as it is; the core unpacks it.
       answer.writeHead(reply.statusCode, Object.assign({ 'Content-Type': link.type }, cors))
-      reply.pipe(answer)
+      const repair = link.type === 'video/mp2t' ? tidy() : null
+      if (repair) reply.pipe(repair).pipe(answer)
+      else reply.pipe(answer)
       // Newer versions report a broken stream as an error, older ones only this.
       reply.on('aborted', () => answer.destroy())
       reply.on('error', () => answer.destroy())
-      answer.on('close', () => request.abort())
+      answer.on('close', () => {
+        request.abort()
+        if (repair) repair.destroy()
+      })
     })
   })
   return { key, server }

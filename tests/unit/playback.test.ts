@@ -207,6 +207,30 @@ describe('main player', () => {
     expect(manager.main.error?.kind).toBe('format')
   })
 
+  it('passes on why the player refused, and keeps the reason for the conversion', async () => {
+    const asked: OpenOptions[] = []
+    const open = provider.open.bind(provider)
+    provider.open = async (channel, options, signal) => {
+      asked.push(options)
+      const opened = await open(channel, options, signal)
+      return options.convert ? { ...opened, converted: 'Converted for this PC', why: `Because: ${options.reason}` } : opened
+    }
+    backend.startMs = 1000
+    void manager.play(a)
+    await settle(20)
+    expect(manager.main.why).toBeUndefined()
+    backend.startMs = 3
+    backend.opened[0].events.failed(new StreamFailure('format', 'nope', 'no picture'))
+    await settle()
+    expect(asked.map((o) => [o.convert, o.reason])).toEqual([[undefined, undefined], [true, 'no picture']])
+    expect(manager.main).toMatchObject({ phase: 'playing', converted: 'Converted for this PC', why: 'Because: no picture' })
+    // The next channel starts with a clean slate.
+    await manager.play(b)
+    await settle()
+    expect(manager.main.converted).toBeUndefined()
+    expect(manager.main.why).toBeUndefined()
+  })
+
   it('ignores the slow start of a channel that was skipped', async () => {
     provider.openMs = 30
     void manager.play(a)
@@ -215,6 +239,45 @@ describe('main player', () => {
     await settle(150)
     expect(manager.main).toMatchObject({ channel: 'b', phase: 'playing' })
     expect([...provider.live.values()]).toEqual(['b'])
+  })
+})
+
+describe('a device that is only sure of one video', () => {
+  beforeEach(() => {
+    backend = Object.assign(new FakeBackend(), { decoders: 1, together: 2, converts: false })
+    limits = { max: 4, reserved: 0, previews: true }
+    ledger = new ConnectionLedger(() => limits, 1, Date.now, 5, 2)
+    manager = new PlaybackManager(provider, backend, ledger)
+  })
+
+  it('offers two channels, but no previews beside one', async () => {
+    expect(manager.capacity).toBe(2)
+    await manager.play(a)
+    await settle()
+    await manager.startPreview(b, host)
+    await settle()
+    expect(manager.preview).toMatchObject({ playing: false, refusal: 'device' })
+    await manager.arrange([a, b], 'a')
+    await settle()
+    expect(manager.tiles.map((t) => [t.channel, t.phase])).toEqual([['a', 'playing'], ['b', 'playing']])
+  })
+
+  it('still closes one channel before it opens the next', async () => {
+    provider.closeMs = 40
+    await manager.play(a)
+    await settle()
+    await manager.play(b)
+    await settle()
+    expect(manager.main).toMatchObject({ channel: 'b', phase: 'playing' })
+    expect(provider.peak).toBe(1)
+  })
+
+  it('says so when the second channel fails with every player, and keeps the first', async () => {
+    provider.fail = (channel) => (channel === 'b' ? new StreamFailure('format', "This device can't play the channel's video format.") : null)
+    await manager.arrange([a, b], 'a')
+    await settle(150)
+    expect(manager.tiles[0]).toMatchObject({ channel: 'a', phase: 'playing' })
+    expect(manager.tiles[1]).toMatchObject({ channel: 'b', phase: 'failed', error: { message: "This device couldn't show another channel at the same time." } })
   })
 })
 

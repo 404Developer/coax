@@ -5,6 +5,8 @@ import type { Layout, Media, MediaEvents, Track } from './manager'
 
 /** A picture that hasn't moved for this long means the stream died quietly. */
 const STALL_MS = 15000
+/** Gathering a reserve never takes longer than this once there is something to show. */
+const GATHER_MS = 6000
 
 export abstract class ElementMedia implements Media {
   readonly video = document.createElement('video')
@@ -17,6 +19,11 @@ export abstract class ElementMedia implements Media {
   private ticks = 0
   private lastMove = Date.now()
   private ticker: ReturnType<typeof setInterval>
+  /** Seconds to have in hand before going on after running dry, so that a source
+   *  that hiccups doesn't stop and start all the time. 0 leaves it to the browser. */
+  protected reserve = 0
+  /** Since when it is holding back for that. */
+  private gathering = 0
 
   constructor(protected events: MediaEvents) {
     const v = this.video
@@ -25,7 +32,12 @@ export abstract class ElementMedia implements Media {
     v.setAttribute('playsinline', '')
     v.disableRemotePlayback = true
     v.onplaying = () => this.begin()
-    v.onwaiting = () => events.state({ buffering: true })
+    v.onwaiting = () => {
+      events.state({ buffering: true })
+      if (!this.started || !this.reserve || !this.wantsPlay || this.gathering || this.ahead() > 0.5) return
+      this.gathering = Date.now()
+      v.pause()
+    }
     v.onpause = () => { if (!this.closed) events.state({ paused: !this.wantsPlay }) }
     v.onplay = () => events.state({ paused: false })
     v.onerror = () => {
@@ -33,7 +45,7 @@ export abstract class ElementMedia implements Media {
       // Before the first picture this is a format the device rejects; later on
       // it is almost always damaged data, which reconnecting fixes.
       const kind = this.started ? 'server' : 'format'
-      this.fail(new StreamFailure(kind, kind === 'format' ? "This device can't play the channel's video format." : 'The stream was interrupted.'))
+      this.fail(new StreamFailure(kind, kind === 'format' ? "This device can't play the channel's video format." : 'The stream was interrupted.', v.error.message || `media error ${v.error.code}`))
     }
     this.ticker = setInterval(() => this.tick(), 500)
   }
@@ -56,6 +68,10 @@ export abstract class ElementMedia implements Media {
     return { start: currentTime, end: currentTime }
   }
 
+  private ahead() {
+    return this.span().end - this.video.currentTime
+  }
+
   private tick() {
     const { currentTime, paused } = this.video
     if (currentTime !== this.lastTime || !this.wantsPlay) {
@@ -66,14 +82,15 @@ export abstract class ElementMedia implements Media {
       return this.fail(new StreamFailure('server', 'The stream stopped sending video.'))
     }
     if (!this.started) return
+    if (this.gathering && (!this.wantsPlay || this.ahead() >= this.reserve || (Date.now() - this.gathering > GATHER_MS && this.ahead() > 0.3))) this.gathering = 0
     // Moving a playing element between hosts can pause it.
-    if (paused && this.wantsPlay) this.run()
+    if (paused && this.wantsPlay && !this.gathering) this.run()
     const { start, end } = this.span()
     if (++this.ticks < 12 && this.wantsPlay) this.headStart = Math.max(this.headStart, end - currentTime)
     this.events.state({
       behind: Math.max(0, Math.round(end - currentTime - this.headStart)),
       rewindable: Math.max(0, Math.floor(currentTime - start)),
-      buffering: this.video.readyState < 3 && this.wantsPlay,
+      buffering: (this.video.readyState < 3 || !!this.gathering) && this.wantsPlay,
       soundOnly: this.video.videoWidth === 0 && currentTime - start > 3,
       ...this.tracks(),
     })
@@ -114,6 +131,7 @@ export abstract class ElementMedia implements Media {
 
   play() {
     this.wantsPlay = true
+    this.gathering = 0
     this.run()
   }
 

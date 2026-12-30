@@ -6,6 +6,7 @@ mod ffmpeg;
 mod host;
 mod near;
 mod pair;
+mod pip;
 mod proxy;
 mod receive;
 mod refresh;
@@ -15,12 +16,13 @@ mod vault;
 use coax_core::failure::Kind;
 use host::{channels_file, guide_file, lock, Failure, Host};
 use pair::Pairing;
+use pip::Pip;
 use receive::{Receiving, Waiting};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::path::BaseDirectory;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use update::Updates;
 
 type Shared<'a> = State<'a, Arc<Host>>;
@@ -122,6 +124,16 @@ fn receive_hang_up(receiving: State<'_, Arc<Receiving>>, id: u32) {
 }
 
 #[tauri::command]
+async fn pip_enter(window: WebviewWindow, pip: State<'_, Pip>) -> Result<(), String> {
+    pip.enter(&window).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn pip_leave(window: WebviewWindow, pip: State<'_, Pip>, away: bool) -> Result<(), String> {
+    pip.leave(&window, away).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn update_check(app: AppHandle, updates: State<'_, Updates>) -> Result<Option<String>, String> {
     updates.check(&app).await
 }
@@ -150,12 +162,15 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
+                // Whoever opens Coax again wants all of it, not the small window.
+                let _ = app.emit("again", ());
             }
         }));
     }
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Updates::default())
+        .manage(Pip::default())
         .setup(move |app| {
             let dir = data.map_or_else(|| app.path().app_local_data_dir(), Ok)?;
             let ffmpeg = app.path().resolve(format!("ffmpeg/ffmpeg{}", std::env::consts::EXE_SUFFIX), BaseDirectory::Resource)?;
@@ -179,7 +194,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ready, call, refresh, open_stream, cancel_open, close_stream, pair_search, pair_connect, pair_send, pair_stop,
-            receive_listen, receive_rest, receive_say, receive_hang_up, update_check, update_install
+            receive_listen, receive_rest, receive_say, receive_hang_up, pip_enter, pip_leave, update_check, update_install
         ])
         .run(context)
         .expect("Coax could not start");

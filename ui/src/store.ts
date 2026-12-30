@@ -17,7 +17,7 @@ export let player: PlaybackManager
 
 const [state, setState] = createStore<AppState>({
   providers: [], adapters: [], favourites: [], recents: [], lock: { pin: false, open: false, on: [] },
-  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true, sleepAfterMin: 0 },
+  prefs: { previews: true, previewSound: true, previewDelayMs: 800, clock: 'auto', hiddenGroups: [], pinnedGroups: [], intro: false, volume: 1, updates: true, sleepAfterMin: 0, explainConversion: false },
 })
 const [main, setMain] = createStore<MainState>({} as MainState)
 const [preview, setPreview] = createStore<PreviewState>({ channel: null, playing: false, refusal: null })
@@ -65,7 +65,7 @@ export async function start(loaded: Platform) {
       reserved: source?.reservedConnections ?? 0,
       previews: state.prefs.previews && (source?.previews ?? false),
     }
-  }, backend.decoders)
+  }, backend.decoders, undefined, undefined, backend.together)
   player = new PlaybackManager(loaded.engine, backend, ledger)
   player.onchange = () => batch(() => {
     setMain(reconcile(player.main))
@@ -391,6 +391,29 @@ export function background(hidden: boolean) {
 }
 let resting: Channel[] = []
 
+// ---- picture in picture ----------------------------------------------------
+
+/** Coax's window is small and stays on top, with nothing in it but what is playing. */
+export const [pip, setPip] = createSignal(false)
+
+export async function enterPip() {
+  if (!platform.pip || !playing() || pip()) return
+  dropPreview()
+  batch(() => {
+    setDetails(null)
+    setPicking(null)
+    setPip(true)
+  })
+  await platform.pip.enter().catch(() => leavePip())
+}
+
+/** Back to how Coax was. With nothing left to watch it stays out of the way instead. */
+export async function leavePip(away = false) {
+  if (!pip()) return
+  await platform.pip!.leave(away).catch(() => {})
+  setPip(false)
+}
+
 // ---- several channels at once ----------------------------------------------
 
 export function watchTogether(channels: Channel[], ahead = playing()?.id) {
@@ -490,7 +513,7 @@ let wanted: { channel: Channel; host: () => HTMLElement | undefined; layout: Lay
 export function wantPreview(channel: Channel, host: () => HTMLElement | undefined, layout: Layout) {
   if (wanted?.channel.id === channel.id && wanted.host() === host()) return
   dropPreview()
-  if (!state.prefs.previews || theatre()) return
+  if (!state.prefs.previews || theatre() || pip()) return
   wanted = { channel, host, layout }
   previewTimer = setTimeout(retryPreview, state.prefs.previewDelayMs)
 }

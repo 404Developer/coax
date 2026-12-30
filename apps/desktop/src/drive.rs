@@ -60,6 +60,7 @@ pub fn open(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .route("/mouse", post(mouse))
         .route("/shot", get(shot))
         .route("/buttons", get(buttons))
+        .route("/window", get(place))
         .with_state(door);
     tauri::async_runtime::spawn(async move {
         // After an update the old app still holds the port for a moment.
@@ -219,6 +220,28 @@ async fn buttons(State(door): Shared) -> String {
                 .collect()
         };
         let _ = tell.send(serde_json::json!(found).to_string());
+    });
+    told.await.unwrap_or_default()
+}
+
+/// What the system says about the window, measured in points.
+async fn place(State(door): Shared) -> String {
+    let (tell, told) = oneshot::channel();
+    let own = door.window.clone();
+    let _ = door.window.with_webview(move |view| {
+        // SAFETY: as above; the three kinds are close, minimise and zoom.
+        let (level, away, bare): (isize, bool, bool) = unsafe {
+            let window = &*view.ns_window().cast::<NSWindow>();
+            let app: Retained<AnyObject> = msg_send![objc2::class!(NSApplication), sharedApplication];
+            let hidden = (0..3_usize).all(|kind| {
+                let button: Option<Retained<objc2_app_kit::NSButton>> = msg_send![window, standardWindowButton: kind];
+                button.is_none_or(|button| button.isHidden())
+            });
+            (msg_send![window, level], msg_send![&app, isHidden], hidden)
+        };
+        let scale = own.scale_factor().unwrap_or(1.0);
+        let (at, size) = (own.outer_position().unwrap_or_default().to_logical::<f64>(scale), own.outer_size().unwrap_or_default().to_logical::<f64>(scale));
+        let _ = tell.send(serde_json::json!({ "onTop": level > 0, "away": away, "bare": bare, "left": at.x, "top": at.y, "width": size.width, "height": size.height }).to_string());
     });
     told.await.unwrap_or_default()
 }

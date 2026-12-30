@@ -27,3 +27,4 @@ epg*.xml
 !/crates/coax-core/tests/fixtures/*
 /private/
 /ui/src/generated/
+/apps/webos/service/core.wasm

@@ -16,17 +16,20 @@ search and guide. Edge stands in for playback, with the relay service running in
 
 ## Automated tests
 
-- **Core, 70 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
+- **Core, 79 tests:** M3U and XMLTV parsing (damaged and cut-off files, gzip, encodings, time zones,
   summer time), guide matching, two sources side by side, masking of private links, saved data,
   pairing with right, wrong and tampered codes, finding the login in playlist and channel links,
   reading a provider's account page, and the PIN: a locked channel is looked for in all 13 places one can
-  turn up, and guessing, changing, removing and forgetting the PIN are tried.
-- **Playback, remote, Back, pairing, plan dates, the sleep timer and version numbers, 62 tests:** connection limits, previews and their sound, reconnecting, fallback
+  turn up, and guessing, changing, removing and forgetting the PIN are tried. Damaged streams: lost bytes,
+  clocks that jump or drift apart, lips that still match afterwards, and healthy or merely unusual streams left alone.
+- **Playback, remote, Back, pairing, plan dates, the sleep timer and version numbers, 82 tests:** connection limits, previews and their sound, reconnecting, fallback
   players, several channels at once, sharing the screen, random-use tests that check the limit is never
   passed and never more than one channel is heard, key mapping, press against hold,
-  remotes whose held keys look like new presses.
-- **Windows host, 7 tests:** nothing private on disk in plain text, damaged files rejected, conversion
-  rules, streams spread over the proxy's ports,
+  remotes whose held keys look like new presses, when a slow start counts as a format problem, gathering
+  a reserve after running dry, taking a transport stream apart for the
+  second channel on an LG TV, and the LG relay bringing sound back beside the picture.
+- **Windows host, 9 tests:** nothing private on disk in plain text, damaged files rejected, conversion
+  rules and the reasons given for them, FFmpeg's complaints logged once each, streams spread over the proxy's ports,
   finding devices and knowing them from anything else that answers.
 
 ## The apps, driven end to end
@@ -38,13 +41,16 @@ extra ones as real services do.
 | --- | --- | --- | --- | --- |
 | First run, add a source, Home, guide, play from the guide | Pass | Pass | Pass | Pass, without video |
 | Previews follow focus, one at a time, never past the limit; selecting one keeps its connection | Pass | Pass | Pass | Needs video |
-| Hover previews, and previews turned off | Pass | No mouse | Pass | Needs video |
-| Several channels at once: the limit, one sound that follows the ring, enlarging without reconnecting, the corner, removing one | Pass, 8 channels | Pass, 2 channels. Also 4, with a test-only switch, as the emulator reports room for 2 | Not offered: one decoder | Not offered |
+| Hover previews, the corner player's buttons, and previews turned off | Pass | No mouse | Pass | Needs video |
+| Several channels at once: the limit, one sound that follows the ring, enlarging without reconnecting, the corner, removing one | Pass, 8 channels | Pass, 2 channels. Also 4, with a test-only switch, as the emulator reports room for 2 | Pass, 2 channels, the second decoded by Coax with its sound | Not offered |
 | The player's **TV guide** button opens the guide on the channel being watched | Pass | Pass | Pass | Pass |
 | Back retraces every page to the same card, list position, programme and search | Pass | Pass | Pass | Pass |
 | Long titles stay clear of the top bar | Pass | Pass | Pass | Pass |
 | Title bar: buttons, maximise and restore, full screen. Resizing edges, double-click and minimise were checked separately. | Pass | No window | No window | No window |
+| Picture in picture: on top according to the system, in the corner of the screen, mute, pause, changing channel, back to the player or the corner in the window as it was, and stopping. Nothing reconnects on the way in or out. The sleep timer's question shows there too | Pass. Also from a maximised and a full-screen window, 12 times in a row, and holding 16:9 while resized, all checked separately | Not offered, not run there | Not offered | Not run |
 | Formats (below) | Pass | Pass | Pass | Needs video |
+| A source whose sound and picture clocks are 40 seconds apart and drifting, and that loses bytes every 4 seconds: it starts within seconds and keeps playing with its sound, unconverted, on one connection | Pass | Not repaired there | Pass. Without the repair it never starts | Not tried |
+| **Explain conversions:** off to begin with, and the reason in the player once it is on | Pass | Not offered | Not offered | Not offered |
 | Missing channel, and a stream that drops and reconnects | Pass | Pass | Pass | Needs video |
 | Other devices using the account's streams | Pass | Pass | Pass | Needs video |
 | A second provider added in Settings, restart, edit, remove; no private links in the app's files | Pass | Pass | Pass | Pass |
@@ -63,7 +69,11 @@ extra ones as real services do.
 The Mac app passes the same scenarios, with 8 channels at once and 100,015 channels loaded in 0.4 s.
 Three differ there: the title bar is only checked for its layout and the place of the system's buttons,
 the mouse's Back button is a page event, and sound means that an unmuted track was accepted, since
-Safari's engine doesn't count decoded sound. Dolby Digital and HEVC play without converting.
+Safari's engine doesn't count decoded sound. Dolby Digital and HEVC play without converting. Apple's decoder
+gives up on a damaged picture, so lost bytes make a Mac reconnect, which takes about a second.
+
+Picture in picture came after 0.3.1. Nobody has used it by hand yet, so dragging it is untested. Nor was it
+tried from full screen on a Mac, on a screen with scaling, or on a second screen.
 
 ## Sending between two machines
 
@@ -116,17 +126,42 @@ Going past the real account's limit was not tried on purpose. The demo provider 
 
 "Expected" follows [LG's list of supported formats](https://webostv.developer.lge.com/develop/specifications/video-audio-240), not a test.
 
+## A real channel that kept stopping
+
+A viewer's channel was "converted", stopped all the time and showed magenta blocks in 0.3.1. Recordings of it, up
+to 4½ minutes long, were played back to 0.3.1 and to the version after it, with the pauses they arrived with.
+
+| Of 60 seconds | Pictures that arrived | Moving picture, 0.3.1 | Moving picture, after |
+| --- | --- | --- | --- |
+| Clocks apart, first part | 30 s | 14 s, converted | 20 s |
+| Clocks apart, second part | 40.5 s | 24 s, converted | 40 s |
+| Bytes lost while playing | Not counted | 34 s | 52 s |
+| A long silence from the source | 13 s | 12 s | 11 s |
+
+- The format was plain H.264 and AAC, which every PC plays. It was converted because nothing had started after
+  7 seconds.
+- The rest of the stopping is the source's: in one 4½-minute recording 51 seconds of pictures never came.
+- **The magenta** wasn't caught in a recording. Damaging copies on purpose gave it with 0.3.1's way of
+  converting, and not once with the new one.
+
 ## Known limits
 
 - **All:** live channels only. On-demand titles in a playlist are counted and left out. No recording or catch-up.
 - **Sending sources:** copies them once. Later changes need sending again. Favourites, hidden categories, locks and
   the PIN aren't copied. TVs only receive. Networks that keep devices apart, such as guest Wi-Fi, stop it.
-- **Windows and Mac:** converting uses the processor, with Apple's own encoder on a Mac. Interlaced H.264 isn't deinterlaced unless it is converted.
+- **Streams that arrive damaged** are put right on Windows, Mac and LG. Android TV gets them as they come,
+  and so do HLS channels on LG.
+- **Windows and Mac:** converting decodes on the graphics card and encodes on the processor, or with Apple's own encoder on a Mac. Interlaced H.264 isn't deinterlaced unless it is converted.
 - **Multiview:** eight channels were tested with 720p demo streams on one PC, not with a real service.
   Full HD channels need more bandwidth and a stronger graphics card.
 - **Android TV:** raw MPEG-TS can be paused but not rewound. HLS can. The system may keep the Guide button.
-- **webOS:** one video at a time, so previews stop while a channel plays in the corner. LG removes
-  Developer Mode apps when the mode runs out.
+- **webOS:** previews stop while a channel plays in the corner. LG removes Developer Mode apps when the
+  mode runs out.
+- **Multiview on webOS:** two channels, and the second has to be H.264 in one continuous stream, not HLS.
+  Tried on an LG C5 (webOS 25) with two real 720p channels: both play in step with real time. The second showed
+  about 42 of its 60 pictures a second; the timing was changed after that and hasn't been measured there again.
+  With nothing else playing, the C5 decoded and drew 106 pictures a second at 720p and 48 at 1080p, so 1080p60 is
+  too much for it.
 - The Android emulator itself crashed several times: in its emulated hardware decoder on a real
   stream, and in its software graphics during long runs. With software decoding and the PC's graphics
   card (`-feature -HardwareDecoder -gpu host`) the whole set passed in one go. Coax reconnects if a

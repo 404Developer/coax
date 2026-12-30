@@ -18,6 +18,33 @@ tools/mock-provider demo provider with real connection limits
 | Android TV | ExoPlayer in native views behind or above the page | A clear message |
 | webOS | The TV's own video pipeline, fed by the relay | The Media Source player |
 
+### Streams that arrive in a state
+
+Some sources cut and rejoin a channel on the way. On Windows, Mac and LG, `crates/coax-core/src/tstidy.rs` puts
+right what players can't cope with, before the player or FFmpeg sees it. A healthy stream passes through
+unchanged.
+
+- **Lost bytes:** packets no longer start where they should. It finds the next one.
+- **A clock that jumps,** because a piece was left out or the source started over. The hole is closed, by the
+  same amount for sound and picture.
+- **Sound and picture on clocks that drift apart.** When a piece of sound is lost, some sources carry on
+  counting as if it hadn't been. One real channel was 135 seconds apart in the end. A player waits for sound
+  that matches the picture, so nothing plays. What arrives together belongs together, so the sound goes back
+  to the distance it had before.
+
+Pieces the source never sent can't be brought back. After running dry, the player gathers two seconds
+before it goes on, so that it stops less often.
+
+### When a stream is converted
+
+- The proxy reads the formats first. What the player can't decode is converted at once.
+- A player that gives an error also gets a converted stream.
+- So does one that shows no picture after 7 seconds of data, or 14 if its formats are known to play: then a
+  source that starts badly is the likelier cause.
+
+`coax.log` says why, into what and with which encoder, and what FFmpeg complained about, each kind once.
+The graphics card decodes for FFmpeg, too, when there is one: FFmpeg's own decoder paints damaged parts magenta.
+
 ## Connection limits
 
 Every open stream is a lease in `ui/src/playback/ledger.ts`.
@@ -61,6 +88,15 @@ saved before 0.3.1.
   Windows proxy listens on three ports and spreads streams over them.
 - Android reports how many videos its hardware decodes at once. Coax also leaves about 40 MB of the
   app's memory for each, and counts software decoders as two at most.
+- LG gives an app one video pipeline, and a second `<video>` waits for it without ever reporting an
+  error. So `WebosBackend` remembers which channel has the pipeline and plays another one with
+  `ui/src/playback/soft.ts`: a worker takes the transport stream apart (`ts.ts`), decodes H.264 on the
+  processor with WebCodecs and draws it with WebGL, several times faster than a plain canvas there.
+  Sound is only decoded for the channel that is heard, and laid out with Web Audio by the pictures' clock.
+  When the processor falls behind, pictures that no other needs are left out first.
+- WebCodecs wants a stream to start with an IDR picture, which many broadcasts never send. The worker
+  puts a stub of one in front of the first picture that can stand alone.
+- Previews still count one decoder on LG, so nothing changes with a single channel.
 
 ## Back
 
@@ -78,6 +114,16 @@ snap menu that appears over the system's own maximise button isn't available; Wi
 On a Mac the system keeps its own three buttons and `titlebar.tsx` leaves room for them. Where they sit is
 set in `tauri.macos.conf.json`, which is merged over `tauri.conf.json`. Safari's engine doesn't focus a
 button that is clicked, so `ui/src/platform/mac.ts` does, or the arrow keys would lose their place.
+
+## Picture in picture
+
+`apps/desktop/src/pip.rs` makes the app's own window small, keeps it on top and holds it at 16:9, then puts
+it back as it was. The web engines have a small window of their own, but it closes whenever the channel
+changes or reconnects, shows one channel, has no mute and is labelled with the page's address.
+
+`ui/src/components/pip.tsx` is all that is drawn meanwhile. The page behind is hidden at its old size, so
+its lists don't move. The channels move to the small window as they do between the player and the corner,
+without reconnecting.
 
 ## The Windows installer
 

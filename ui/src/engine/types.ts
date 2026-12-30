@@ -116,6 +116,8 @@ export interface Prefs {
   updates: boolean
   /** Minutes without a key press before playing stops. 0 is off. */
   sleepAfterMin: number
+  /** Say why a channel had to be converted, not only that it was. */
+  explainConversion: boolean
 }
 
 export interface AppState {
@@ -148,9 +150,12 @@ export type FailureKind = 'limit' | 'auth' | 'missing' | 'server' | 'offline' | 
 
 export class StreamFailure extends Error {
   kind: FailureKind
-  constructor(kind: FailureKind, message: string) {
+  /** What the player itself reported, for whoever looks into it. */
+  detail?: string
+  constructor(kind: FailureKind, message: string, detail?: string) {
     super(message)
     this.kind = kind
+    this.detail = detail
   }
 }
 
@@ -166,11 +171,17 @@ export interface OpenedStream {
   status?(): Promise<number>
   /** Shown in the player when the stream had to be converted. */
   converted?: string
+  /** Why, in a sentence or two. */
+  why?: string
+  /** The host read the formats and this player decodes them, so a slow start is the source's doing. */
+  known?: boolean
 }
 
 export interface OpenOptions {
   /** Ask the host to convert, after direct playback failed. */
   convert?: boolean
+  /** What the player reported then. */
+  reason?: string
   /** Which candidate link to use, counting from 0. */
   attempt?: number
   /** Which of them to try first. */

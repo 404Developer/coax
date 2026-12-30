@@ -7,6 +7,7 @@
 use coax_core::catalog::Catalog;
 use coax_core::epg::{EpgParser, Limits};
 use coax_core::m3u::PlaylistParser;
+use coax_core::tstidy::Tidy;
 use coax_core::{snapshot, Core};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -49,6 +50,29 @@ fn json_reply(result: Result<Value, String>) -> *mut u8 {
 
 unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     std::slice::from_raw_parts(ptr, len)
+}
+
+// The webOS service repairs streams on their way to the TV's player, each with its own `Tidy`.
+
+#[no_mangle]
+pub extern "C" fn cx_tidy_new() -> *mut Tidy {
+    Box::into_raw(Box::default())
+}
+
+/// Takes data as it arrives; replies with what can go on to the player.
+///
+/// # Safety
+/// `tidy` must come from [`cx_tidy_new`], and the range must be readable.
+#[no_mangle]
+pub unsafe extern "C" fn cx_tidy_feed(tidy: *mut Tidy, ptr: *const u8, len: usize) -> *mut u8 {
+    reply(&(*tidy).feed(bytes(ptr, len)))
+}
+
+/// # Safety
+/// `tidy` must come from [`cx_tidy_new`] and isn't used again.
+#[no_mangle]
+pub unsafe extern "C" fn cx_tidy_drop(tidy: *mut Tidy) {
+    drop(Box::from_raw(tidy));
 }
 
 /// `{ "method", "params", "now" }` → `{ "ok" }` or `{ "error" }`.

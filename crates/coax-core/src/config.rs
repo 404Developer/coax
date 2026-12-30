@@ -84,6 +84,8 @@ pub struct Prefs {
     pub updates: bool,
     /// Stop playing after this long without a key press. 0 is off.
     pub sleep_after_min: u32,
+    /// Say why a channel had to be converted, not only that it was.
+    pub explain_conversion: bool,
 }
 
 impl Default for Prefs {
@@ -99,6 +101,7 @@ impl Default for Prefs {
             volume: 1.0,
             updates: true,
             sleep_after_min: 0,
+            explain_conversion: false,
         }
     }
 }

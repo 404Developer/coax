@@ -492,6 +492,7 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .osd__bottom { position: absolute; left: var(--pad); right: var(--pad); bottom: 4.6rem; }
 .osd__channel { font-size: 3rem; font-weight: 500; }
 .osd__tags { display: flex; align-items: center; margin: 1.6rem 0 2rem; }
+.osd__why { font-size: 2.2rem; line-height: 1.4; max-width: 110rem; margin: -.6rem 0 1.8rem; color: var(--quiet); }
 .osd__tags .live { border-radius: 2rem; padding: .8rem 1.6rem; margin-right: 1.6rem; }
 .osd__tags .live.is-behind { background: var(--lift); color: var(--cream); text-transform: none; letter-spacing: 0; }
 .osd h1 { font-size: 7rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
@@ -540,8 +541,33 @@ h1, h2, h3 { font-weight: 700; line-height: 1.08; letter-spacing: -.01em; }
 .dock__bar span { flex: 1; min-width: 0; display: flex; align-items: baseline; }
 .dock__bar b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock__bar small { margin-left: auto; padding-left: 1.4rem; color: var(--dim); font-size: 1.7rem; white-space: nowrap; }
-.dock__bar button { color: var(--quiet); margin-left: 2rem; font-weight: 500; }
-.dock__bar button:hover { color: var(--cream); }
+.dock__bar button { width: 4.4rem; height: 4.4rem; margin-left: .4rem; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--quiet); transition: background-color .15s; }
+/* The cross ends where the title starts, as far from the edge. */
+.dock__bar button:last-child { margin-right: -1rem; }
+.dock__bar .icon { width: 2.6rem; height: 2.6rem; }
+.dock__bar button:hover { color: var(--cream); background: var(--lift); }
+
+/* ---- picture in picture ---------------------------------------------------------
+   Sized in pixels: the window is small, and the page behind keeps its own scale. */
+
+.framed.is-pip { --bar: 0px; }
+.is-pip #app { visibility: hidden; }
+.pip { position: fixed; z-index: 110; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: #000; font-size: 14px; }
+.pip__top, .pip__bottom { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 6px; opacity: 0; transition: opacity .2s; }
+.pip__top { top: 0; padding-left: 14px; padding-bottom: 24px; background: linear-gradient(180deg, rgba(20, 18, 15, .88), rgba(20, 18, 15, 0)); }
+.pip__bottom { bottom: 0; padding-top: 24px; background: linear-gradient(0deg, rgba(20, 18, 15, .88), rgba(20, 18, 15, 0)); }
+.pip.is-awake .pip__top, .pip.is-awake .pip__bottom { opacity: 1; }
+.pip:not(.is-awake) button { pointer-events: none; }
+.pip__top span { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pip__top button, .pip__bottom button { width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; transition: background-color .15s; }
+.pip__top button:hover, .pip__bottom button:hover { background: rgba(244, 237, 228, .18); }
+.pip__bottom button:last-child { margin-left: auto; }
+.pip .icon { width: 20px; height: 20px; }
+.pip__middle { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 16px; text-align: center; pointer-events: none; }
+.pip__middle .loop { width: 48px; height: 48px; }
+.pip__middle b { font-weight: 600; }
+.pip__again { margin-top: 10px; padding: 6px 16px; border-radius: 16px; background: var(--copper); color: var(--ink); font-weight: 600; pointer-events: auto; }
+.pip .toast { bottom: 44px; width: max-content; max-width: calc(100% - 24px); padding: 8px 14px; border-radius: 10px; font-size: 13px; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: .01ms !important; scroll-behavior: auto !important; }

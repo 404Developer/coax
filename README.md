@@ -10,6 +10,7 @@ links, and it isn't tied to any provider.
 - **Home** with what's on now by theme, your saved channels and where you left off
 - **TV guide** in local time, about three days ahead, with details and a preview of the chosen channel
 - **Multiview:** up to eight channels side by side. You hear the one with the ring around it
+- **Picture in picture** on a computer: a small window that stays on top while you do something else
 - **Live previews**, with sound, when you hover or focus a channel. Set the delay, mute them or turn them off
 - **Connection limits per source**, so previews never use up the streams your plan allows
 - **Search** across channels and the next 24 hours of programmes
@@ -144,6 +145,13 @@ buttons that the TV handles itself don't count, because Coax can't see them.
 When it stops, your provider's stream is free again and the TV can go to its own screensaver or standby.
 Coax doesn't switch the TV off.
 
+## Converted channels
+
+Windows and Macs can't play every format, so Coax converts what yours can't. The player then says
+**Converted for this PC** or **Converted for this Mac**.
+
+To see the reason as well, turn on **Explain conversions** in **Settings > Viewing**. It's off to begin with.
+
 ## Updates
 
 Coax looks for a new version once a day and puts a dot on **Settings** when there is one. Open
@@ -172,7 +180,25 @@ A channel's details also have **Add to multiview**.
 
 Each channel uses one of the streams your source allows. With a limit of 2 you can watch two channels
 from it, or more by adding channels from another source. How many fit also depends on the device: eight
-on Windows, fewer on most Android TVs, and one on LG TVs, where multiview isn't offered.
+on Windows, fewer on most Android TVs, and two on newer LG TVs. Older LG TVs can only show one, so
+multiview isn't offered there.
+
+On an LG TV, Coax decodes the second channel itself, because the TV's own player only does one. That
+works for ordinary H.264 channels up to 720p60 or 1080p30. Others may stutter or not start beside another channel.
+
+## Picture in picture
+
+On Windows and Mac, press **P** or choose **Picture in picture** in the player or the corner player. Coax
+shrinks to a small window in the corner of the screen that stays on top of your other programs.
+
+![The small window, with its controls showing](docs/images/picture-in-picture.png)
+
+- Drag the picture to move it, or an edge to resize it. Coax remembers both until you close it.
+- Point at it to change channel, pause, mute, stop or go back to the full window.
+- With multiview on, it shows every channel you're watching.
+- Stopping it leaves Coax out of the way: minimised on Windows, hidden on a Mac.
+
+The **mini player** is something else: it stays inside Coax while you browse.
 
 ## Controls
 
@@ -187,6 +213,7 @@ on Windows, fewer on most Android TVs, and one on LG TVs, where multiview isn't 
 | Guide, search | Guide, or **TV guide** in the player | G, / |
 | Guide: options, search, day before, day after | Red, green, yellow, blue | |
 | Volume, mute, full screen | the TV's own | + and -, M, F |
+| Picture in picture | | P |
 
 Android TV may keep the Guide button for its own guide. Coax's is always in the top bar.
 

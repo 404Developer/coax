@@ -10,6 +10,7 @@ describe('remote and keyboard keys', () => {
     expect(actionOf(key('', 461), false)).toBe('back')
     expect(actionOf(key('Unidentified', 403), false)).toBe('red')
     expect(actionOf(key('7'), false)).toBe('digit7')
+    expect(actionOf(key('p'), false)).toBe('pip')
     expect(actionOf({ ...key('f'), ctrlKey: true }, false)).toBeNull()
   })
 

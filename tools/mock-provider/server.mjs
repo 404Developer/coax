@@ -9,11 +9,13 @@
 //   Xtream  http://127.0.0.1:8787  user "lane"  password "lane-pass-789"  (1 stream)
 //
 // Test controls: /stats, /reset, /control?provider=harbour&elsewhere=1 (streams
-// other devices are using, &limit=8 to allow more, &ends=3 for a plan that ends in 3 days, &long for long titles), /harbour/<key>/playlist.m3u?extra=40000 (scale).
+// other devices are using, &limit=8 to allow more, &ends=3 for a plan that ends in 3 days, &long for long titles, &spoil for
+// streams that arrive in a state, or &spoil=clocks or &spoil=bytes for half of that), /harbour/<key>/playlist.m3u?extra=40000 (scale).
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
+import { Transform } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
@@ -74,11 +76,43 @@ function clip(channel) {
   return file
 }
 
-function play(channel, response, release) {
+/** What some sources do to a stream: sound on a clock 40 seconds behind the
+ *  picture's and falling further, and a few bytes missing every 4 seconds. */
+function spoiler(what) {
+  const started = Date.now()
+  let rest = Buffer.alloc(0), slips = 0
+  return new Transform({
+    transform(chunk, _, done) {
+      rest = Buffer.concat([rest, chunk])
+      const out = Buffer.from(rest.subarray(0, rest.length - (rest.length % 188)))
+      rest = rest.subarray(out.length)
+      const passed = Math.floor((Date.now() - started) / 4000)
+      for (let at = 0; what !== 'bytes' && at < out.length; at += 188) {
+        const body = at + 4 + (out[at + 3] & 0x20 ? 1 + out[at + 4] : 0)
+        // The start of a piece of sound that carries a time.
+        if (!(out[at + 1] & 0x40) || body + 14 > at + 188 || out.readUIntBE(body, 3) !== 1 || (out[body + 3] & 0xe0) !== 0xc0 || !(out[body + 7] & 0x80)) continue
+        const b = out.subarray(body + 9)
+        const time = ((b[0] >> 1) & 7) * 2 ** 30 + (b[1] << 22) + ((b[2] >> 1) << 15) + (b[3] << 7) + (b[4] >> 1)
+        const said = (time - (40 + 5 * Math.floor(passed / 2)) * 90000 + 2 ** 33) % 2 ** 33
+        b[0] = (b[0] & 0xf1) | (Math.floor(said / 2 ** 30) << 1)
+        b[1] = Math.floor(said / 2 ** 22) & 0xff
+        b[2] = (b[2] & 1) | ((Math.floor(said / 2 ** 15) & 0x7f) << 1)
+        b[3] = Math.floor(said / 2 ** 7) & 0xff
+        b[4] = (b[4] & 1) | ((said % 128) << 1)
+      }
+      if (what === 'clocks' || passed <= slips || out.length < 400) return done(null, out)
+      slips = passed
+      done(null, Buffer.concat([out.subarray(0, 200), out.subarray(257)]))
+    },
+  })
+}
+
+function play(channel, response, release, spoil) {
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-readrate', '1', '-readrate_initial_burst', '3', '-stream_loop', '-1', '-i', clip(channel), '-map', '0', '-c', 'copy', '-f', 'mpegts', 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] })
   // Deliberately mislabelled, as real services do.
   response.writeHead(200, { 'Content-Type': 'video/mp4' })
-  ffmpeg.stdout.pipe(response)
+  if (spoil) ffmpeg.stdout.pipe(spoiler(spoil)).pipe(response)
+  else ffmpeg.stdout.pipe(response)
   const timer = channel.drop && setTimeout(() => ffmpeg.kill(), channel.drop)
   const done = () => { clearTimeout(timer); ffmpeg.kill(); release() }
   response.on('close', done)
@@ -157,13 +191,14 @@ createServer((request, response) => {
     return send('application/json', JSON.stringify(Object.fromEntries(Object.entries(providers).map(([k, p]) => [k, { open: p.open.size, peak: p.peak, rejected: p.rejected, total: p.total }]))))
   }
   if (parts[0] === 'reset') {
-    for (const p of Object.values(providers)) Object.assign(p, { elsewhere: 0, peak: p.open.size, rejected: 0, total: 0 })
+    for (const p of Object.values(providers)) Object.assign(p, { elsewhere: 0, spoil: false, peak: p.open.size, rejected: 0, total: 0 })
     return send('text/plain', 'ok')
   }
   if (parts[0] === 'control') {
     const p = providers[url.searchParams.get('provider')]
     p.elsewhere = Number(url.searchParams.get('elsewhere') ?? 0)
     p.long = url.searchParams.has('long')
+    p.spoil = url.searchParams.has('spoil') && (url.searchParams.get('spoil') || 'all')
     if (url.searchParams.has('limit')) p.limit = Number(url.searchParams.get('limit'))
     if (url.searchParams.has('ends')) p.ends = Number(url.searchParams.get('ends'))
     return send('text/plain', 'ok')
@@ -232,7 +267,7 @@ createServer((request, response) => {
       response.flushHeaders()
       return response.on('close', release)
     }
-    return play(channel, response, release)
+    return play(channel, response, release, provider.spoil)
   }
   deny(404, 'Not found')
 }).listen(port, host, () => {

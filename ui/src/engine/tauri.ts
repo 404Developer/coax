@@ -41,7 +41,7 @@ export class TauriEngine implements Engine {
     const request = ++this.request
     signal.addEventListener('abort', () => void invoke('cancel_open', { request }), { once: true })
     try {
-      const opened = await invoke<Pick<OpenedStream, 'token' | 'url' | 'kind' | 'converted'>>('open_stream', { channel, request, options: { ...options, ...codecs() } })
+      const opened = await invoke<Pick<OpenedStream, 'token' | 'url' | 'kind' | 'converted' | 'why' | 'known'>>('open_stream', { channel, request, options: { ...options, ...codecs() } })
       return { ...opened, player: 'mse' as const, othersOpen: options.othersOpen }
     } catch (error) {
       const failure = error as { kind?: StreamFailure['kind']; message?: string }

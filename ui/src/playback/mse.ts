@@ -18,8 +18,16 @@ export class MseBackend implements Backend {
   }
 }
 
+const refused = (detail: string) => new StreamFailure('format', "This device can't play the channel's video format.", detail)
+/** How often mpegts.js reports, in seconds. */
+const REPORT = 0.6
+/** Seconds of data without a picture before the format gets the blame. A source
+ *  can also start slowly, so formats that are known to play get longer. */
+const PATIENCE = { known: 14.4, unknown: 7.2 }
+
 class TsMedia extends ElementMedia {
   private player: import('mpegts.js').default.Player | null = null
+  protected reserve = 2
 
   constructor(stream: OpenedStream, role: Role, events: MediaEvents, classify: Classify) {
     super(events)
@@ -49,13 +57,14 @@ class TsMedia extends ElementMedia {
         const status = detail === mpegts.ErrorDetails.NETWORK_STATUS_CODE_INVALID ? info?.code ?? 0 : 0
         void classify(status, stream.othersOpen).then((failure) => this.fail(failure))
       } else {
-        this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+        this.fail(refused([detail, info?.msg].filter(Boolean).join(', ')))
       }
     })
     // Codecs the demuxer doesn't know are skipped without an error.
+    const patience = stream.known ? PATIENCE.known : PATIENCE.unknown
     let fed = 0
     player.on(mpegts.Events.STATISTICS_INFO, (info: { speed?: number }) => {
-      if (!this.started && (info.speed ?? 0) > 0 && ++fed === 12) this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+      if (!this.started && (info.speed ?? 0) > 0 && ++fed === Math.round(patience / REPORT)) this.fail(refused(`no picture after ${Math.round(patience)} seconds of data`))
     })
     player.on(mpegts.Events.LOADING_COMPLETE, () => this.fail(new StreamFailure('server', 'The stream ended.')))
     player.attachMediaElement(this.video)
@@ -102,7 +111,7 @@ class HlsMedia extends ElementMedia {
         recovered = true
         hls.recoverMediaError()
       } else {
-        this.fail(new StreamFailure('format', "This device can't play the channel's video format."))
+        this.fail(refused(data.details))
       }
     })
     hls.loadSource(stream.url)

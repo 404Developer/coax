@@ -3,7 +3,7 @@
 export type Action =
   | 'up' | 'down' | 'left' | 'right' | 'ok' | 'back'
   | 'playpause' | 'play' | 'pause' | 'stop' | 'rewind' | 'forward'
-  | 'chup' | 'chdown' | 'last' | 'guide' | 'info' | 'search' | 'mute' | 'fullscreen' | 'volup' | 'voldown'
+  | 'chup' | 'chdown' | 'last' | 'guide' | 'info' | 'search' | 'mute' | 'fullscreen' | 'pip' | 'volup' | 'voldown'
   | 'red' | 'green' | 'yellow' | 'blue'
   | `digit${number}`
 
@@ -16,7 +16,7 @@ const BY_KEY: Record<string, Action> = {
 
 /** Keys that only act as shortcuts while no text field is being edited. */
 const SHORTCUTS: Record<string, Action> = {
-  ' ': 'playpause', k: 'playpause', Backspace: 'back', f: 'fullscreen', F11: 'fullscreen', m: 'mute', g: 'guide',
+  ' ': 'playpause', k: 'playpause', Backspace: 'back', f: 'fullscreen', F11: 'fullscreen', p: 'pip', m: 'mute', g: 'guide',
   i: 'info', '/': 'search', '+': 'volup', '=': 'volup', '-': 'voldown', j: 'rewind', l: 'forward',
 }
 

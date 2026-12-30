@@ -3,12 +3,13 @@ import { Loop } from './components/brand'
 import { Header, mouseBack } from './components/header'
 import { PairPrompt } from './components/pairing'
 import { PinPrompt } from './components/pin'
+import { Pip } from './components/pip'
 import { Sheet } from './components/sheet'
 import { focus, focused, focusFirst, move, remember, resume } from './nav/focus'
 import { actionOf, dispatch, isRepeat, onAction, watchKeys, type Action } from './nav/keys'
 import { drowsiness } from './sleep'
 import {
-  arrival, back, background, clock, details, dropPreview, go, lastChannel, loadArrived, lockUp, main, modality, openGuide, openPlayer, pairCode, picking, pinAsk, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
+  arrival, back, background, clock, details, dropPreview, enterPip, go, lastChannel, leavePip, loadArrived, lockUp, main, modality, openGuide, openPlayer, pairCode, picking, pinAsk, pip, platform, playing, refreshStale, retryPreview, revision, setModality, state, stopWatching, theatre, toast, toggleMute, view,
 } from './store'
 import { Channels, Saved } from './views/channels'
 import { Guide } from './views/guide'
@@ -114,6 +115,10 @@ export const App = () => {
     // A page that has just opened finds its own place.
     else if (page === before[1]) queueMicrotask(resume)
   }))
+  // However it stopped, a small window with nothing in it goes away.
+  createEffect(on(playing, (channel) => { if (!channel) void leavePip(true) }, { defer: true }))
+  createEffect(on(pip, (small) => { if (!small && !theatre()) queueMicrotask(resume) }, { defer: true }))
+  platform.pip?.onagain(() => void leavePip())
   // On first run the welcome screen takes it from here.
   createEffect(on(arrival, (got) => { if (!got) return; setIntro(false); if (!setup()) loadArrived(got) }, { defer: true }))
   // New data can take away the very item the viewer was on.
@@ -136,6 +141,7 @@ export const App = () => {
       case 'search': go('search'); return true
       case 'mute': toggleMute(); return true
       case 'fullscreen': void platform.fullscreen?.toggle(); return true
+      case 'pip': void enterPip(); return !!platform.pip
       case 'playpause': case 'play': if (playing()) openPlayer(); return !!playing()
       case 'stop': if (playing()) stopWatching(); return true
       case 'back': {
@@ -168,6 +174,15 @@ export const App = () => {
     return asked || (editing() && stopEditing(action)) || dispatch(action)
   }
 
+  const carryOn = () => (platform.tv ? 'Press any button' : pip() ? 'Point at this window' : 'Press a key or move the mouse')
+  const Messages = () => (
+    <Show when={sleep()} fallback={<Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>}>
+      <div class="toast" role="status">
+        {sleep() === 'stopped' ? 'The sleep timer stopped playing.' : `Still watching? Coax stops in a minute. ${carryOn()} to carry on.`}
+      </div>
+    </Show>
+  )
+
   return (
     <>
       <div id="backdrop" />
@@ -186,7 +201,9 @@ export const App = () => {
               </Switch>
             </main>
           </div>
-          <Show when={playing()}><Show when={theatre()} fallback={<Dock />}><Theatre /></Show></Show>
+          <Show when={playing()}>
+            <Show when={!pip()} fallback={<Pip><Messages /></Pip>}><Show when={theatre()} fallback={<Dock />}><Theatre /></Show></Show>
+          </Show>
           <Show when={picking()}><Picker /></Show>
           <Show when={details()} keyed>{(d) => <Sheet details={d} />}</Show>
         </Show>
@@ -204,11 +221,7 @@ export const App = () => {
       </Show>
       <Show when={pinAsk()} keyed>{(ask) => <PinPrompt task={ask.task} done={ask.done} />}</Show>
       <Show when={pairCode()}>{(code) => <PairPrompt code={code()} />}</Show>
-      <Show when={sleep()} fallback={<Show when={toast()}><div class="toast" role="status">{toast()}</div></Show>}>
-        <div class="toast" role="status">
-          {sleep() === 'stopped' ? 'The sleep timer stopped playing.' : `Still watching? Coax stops in a minute. ${platform.tv ? 'Press any button' : 'Press a key or move the mouse'} to carry on.`}
-        </div>
-      </Show>
+      <Show when={!pip()}><Messages /></Show>
     </>
   )
 }

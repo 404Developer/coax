@@ -49,6 +49,8 @@ export interface MediaEvents {
 export interface Backend {
   /** Videos this device can decode at once. */
   decoders: number
+  /** Channels to offer side by side, where that may work beyond `decoders`. Previews keep to those. */
+  together?: number
   /** Whether the host can convert formats the player rejects. */
   converts: boolean
   open(stream: OpenedStream, role: Role, events: MediaEvents): Media
@@ -63,6 +65,7 @@ export interface MainState extends MediaState {
   channel: string | null
   error: { kind: StreamFailure['kind']; message: string } | null
   converted?: string
+  why?: string
 }
 
 /** One channel on screen. */
@@ -76,7 +79,7 @@ export interface PreviewState {
 }
 
 /** Which link and player to use; kept while reconnecting. */
-interface How { convert?: boolean; attempt?: number; first?: number }
+interface How { convert?: boolean; reason?: string; attempt?: number; first?: number }
 
 interface Place { el: HTMLElement; layout: Layout }
 
@@ -105,7 +108,7 @@ const FAILED_PREVIEW_MEMORY = 60 * 1000
 
 const quiet: MediaState = { paused: false, buffering: true, soundOnly: false, silent: false, behind: 0, rewindable: 0, audio: [], subtitles: [] }
 
-const idle: MainState = { phase: 'idle', channel: null, error: null, converted: undefined, ...quiet }
+const idle: MainState = { phase: 'idle', channel: null, error: null, converted: undefined, why: undefined, ...quiet }
 
 /** A place on screen that plays one channel after another. */
 class Slot {
@@ -141,7 +144,7 @@ export class PlaybackManager {
   private first = new Map<string, number>()
 
   constructor(private engine: Pick<Engine, 'open' | 'close'>, private backend: Backend, private ledger: ConnectionLedger) {
-    this.capacity = Math.min(MAX_TILES, backend.decoders)
+    this.capacity = Math.min(MAX_TILES, backend.together ?? backend.decoders)
   }
 
   /** The channel in front. */
@@ -171,7 +174,7 @@ export class PlaybackManager {
       live.slot = slot
       live.events = this.slotEvents(live, slot, ticket, 0)
       this.ledger.promote(live.lease)
-      this.setSlot(slot, { ...idle, phase: 'playing', channel: target.id, buffering: false, converted: live.stream?.converted })
+      this.setSlot(slot, { ...idle, phase: 'playing', channel: target.id, buffering: false, converted: live.stream?.converted, why: live.stream?.why })
       this.soundAll()
       this.show(slot)
       if (old) await this.end(old)
@@ -228,7 +231,7 @@ export class PlaybackManager {
     const stale = () => ticket !== slot.ticket
     if (stale()) return
     slot.target = target
-    const lease = await this.ledger.take(target.provider, 'main')
+    const lease = await this.ledger.take(target.provider, this.slots.length > 1 ? 'tile' : 'main')
     if (stale()) return void (lease !== null && this.ledger.release(lease))
     if (lease === null) {
       const max = this.ledger.max(target.provider)
@@ -262,7 +265,7 @@ export class PlaybackManager {
           // Try the next link, then conversion, before giving up.
           const attempt = (how.attempt ?? 0) + 1
           await wait
-          if (this.backend.converts && !how.convert) return this.start(slot, target, ticket, attempts, { convert: true })
+          if (this.backend.converts && !how.convert) return this.start(slot, target, ticket, attempts, { convert: true, reason: error.detail })
           if (!this.backend.converts && attempt < ATTEMPTS) return this.start(slot, target, ticket, attempts, { ...how, attempt })
           return ticket === slot.ticket ? this.failSlot(slot, error) : undefined
         }
@@ -279,6 +282,8 @@ export class PlaybackManager {
   }
 
   private failSlot(slot: Slot, error: StreamFailure) {
+    // Every player was tried, beside a channel that has the device's one sure decoder.
+    if (error.kind === 'format' && this.slots.length > this.backend.decoders) error = new StreamFailure('format', "This device couldn't show another channel at the same time.", error.detail)
     this.setSlot(slot, { phase: 'failed', buffering: false, error: { kind: error.kind, message: error.message } })
   }
 
@@ -445,7 +450,7 @@ export class PlaybackManager {
     if (session.closed) return
     const stream = session.stream!
     session.media = this.backend.open(stream, session.role, events)
-    if (session.slot && stream.converted) this.setSlot(session.slot, { converted: stream.converted })
+    if (session.slot && stream.converted) this.setSlot(session.slot, { converted: stream.converted, why: stream.why })
     this.soundAll()
     if (session.slot) this.show(session.slot)
     else if (this.previewHost) session.media.attach(this.previewHost.el, this.previewHost.layout)

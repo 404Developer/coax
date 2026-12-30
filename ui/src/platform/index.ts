@@ -19,7 +19,19 @@ export interface Platform {
   /** On a TV: computers that want to do that. */
   callers?: CallerLine
   updates?: Updates
-  fullscreen?: { toggle(): Promise<void>; leave(): Promise<boolean> }
+  fullscreen?: { toggle(): Promise<void>; enter(): Promise<void>; leave(): Promise<boolean> }
+  /** On a computer: picture in picture. */
+  pip?: SmallWindow
+}
+
+export interface SmallWindow {
+  enter(): Promise<void>
+  /** Back to how the window was, or `away`: out of sight, to open like that later. */
+  leave(away: boolean): Promise<void>
+  /** The viewer has taken hold of the picture to move it. */
+  drag(): void
+  /** Somebody opened Coax while it was running. */
+  onagain(then: () => void): void
 }
 
 // The engine's own cache would write private links to disk.
@@ -31,8 +43,8 @@ function strip(headers: Record<string, string>) {
 }
 
 async function desktop(): Promise<Platform> {
-  const [{ TauriEngine }, { MseBackend }, { deviceFinder, receiver }, { getCurrentWindow }, { updater }] = await Promise.all([
-    import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'), import('./updater'),
+  const [{ TauriEngine }, { MseBackend }, { deviceFinder, receiver }, { getCurrentWindow }, { updater }, { smallWindow }] = await Promise.all([
+    import('../engine/tauri'), import('../playback/mse'), import('./finder'), import('@tauri-apps/api/window'), import('./updater'), import('./pip'),
   ])
   const win = getCurrentWindow()
   return {
@@ -46,12 +58,14 @@ async function desktop(): Promise<Platform> {
     updates: updater,
     fullscreen: {
       toggle: async () => win.setFullscreen(!(await win.isFullscreen())),
+      enter: () => win.setFullscreen(true),
       leave: async () => {
         const was = await win.isFullscreen()
         if (was) await win.setFullscreen(false)
         return was
       },
     },
+    pip: smallWindow(),
   }
 }
 

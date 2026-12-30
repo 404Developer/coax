@@ -7,7 +7,7 @@ publish.workspace = true
 
 [features]
 # Lets the end-to-end tests drive the Mac app. Never in a release.
-drive = ["dep:block2", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-web-kit"]
+drive = ["dep:block2", "dep:objc2-app-kit", "dep:objc2-web-kit"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -33,12 +33,12 @@ if-addrs = "0.16"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3"
-# The rest is for `drive`, in the versions Tauri uses.
+# In the versions Tauri uses. The optional ones are for `drive`.
+objc2 = "0.6"
+objc2-foundation = "0.3"
 block2 = { version = "0.6", optional = true }
-objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", optional = true }
-objc2-foundation = { version = "0.3", optional = true }
 objc2-web-kit = { version = "0.3", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

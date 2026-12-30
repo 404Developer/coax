@@ -14,13 +14,14 @@ use bytes::Bytes;
 use coax_core::failure::{self, Kind};
 use coax_core::hls;
 use coax_core::tsprobe::{self, Codec};
+use coax_core::tstidy::Tidy;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 use tokio_stream::wrappers::ReceiverStream;
@@ -92,6 +93,8 @@ impl Links {
 pub struct Options {
     /// The player rejected the stream as it was: convert everything.
     convert: bool,
+    /// What the player said about it.
+    reason: Option<String>,
     attempt: usize,
     others_open: bool,
     hevc: bool,
@@ -106,6 +109,12 @@ pub struct Opened {
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     converted: Option<&'static str>,
+    /// Why it was converted, for viewers who want to know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+    /// The stream names its formats and the player can decode them all, so a
+    /// slow start says nothing about them.
+    known: bool,
 }
 
 struct Connected {
@@ -152,24 +161,31 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
     let probe = tsprobe::probe(&first[start.unwrap_or(0)..]);
     let recipe = choose(&probe, &options);
     let recipe = if start.is_none() { Some(Recipe { video: true, audio: true }) } else { recipe };
+    let known = recipe.is_none() && probe.video.is_some();
+    let why = match recipe {
+        Some(recipe) => Some(explain_recipe(recipe, start.is_some(), &probe, &options, host.ffmpeg.encoder().await)),
+        None => None,
+    };
     let (tx, rx) = mpsc::channel(64);
     let (done, closed) = watch::channel(false);
     let stop = CancellationToken::new();
     let first = Bytes::from(first).slice(start.unwrap_or(0)..);
     match recipe {
         None => {
-            let stop = stop.clone();
+            let (host, stop, name) = (host.clone(), stop.clone(), info.name.clone());
             tokio::spawn(async move {
                 let _slot = slot;
+                let mut tidy = Tidy::default();
                 let pass = async {
-                    if tx.send(first).await.is_err() {
+                    if tx.send(tidy.feed(&first).into()).await.is_err() {
                         return;
                     }
-                    pump(response, |chunk| tx.send(chunk)).await;
+                    pump(response, |chunk| tx.send(tidy.feed(&chunk).into())).await;
                 };
                 tokio::select! { () = stop.cancelled() => {}, () = pass => {} }
                 // The response is dropped by now, which closes the connection.
                 drop(_slot);
+                report(&host, &name, &tidy);
                 let _ = done.send(true);
             });
         }
@@ -177,20 +193,25 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
             if !host.ffmpeg.available() {
                 return Err(Kind::Format.into());
             }
-            let mut child = host.ffmpeg.spawn(Input::Pipe { transport: start.is_some() }, recipe).await.map_err(|error| {
+            host.log(&format!("{} is converted. {}", info.name, why.as_deref().unwrap_or_default()));
+            let transport = start.is_some();
+            let mut child = host.ffmpeg.spawn(Input::Pipe { transport }, recipe).await.map_err(|error| {
                 host.log(&format!("converter did not start: {error}"));
                 Failure::from(Kind::Format)
             })?;
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let (host, stop, name) = (host.clone(), stop.clone(), info.name.clone());
             tokio::spawn(async move {
+                let mut tidy = Tidy::default();
+                // Only a transport stream has packets to put right.
+                let mut clean = |chunk: Bytes| if transport { Bytes::from(tidy.feed(&chunk)) } else { chunk };
                 let feed = async {
                     let _slot = slot;
-                    if stdin.write_all(&first).await.is_ok() {
+                    if stdin.write_all(&clean(first)).await.is_ok() {
                         let (relay, mut chunks) = mpsc::channel::<Bytes>(256);
                         tokio::join!(
                             async {
-                                pump(response, |chunk| relay.send(chunk)).await;
+                                pump(response, |chunk| relay.send(clean(chunk))).await;
                                 drop(relay);
                             },
                             async {
@@ -205,11 +226,40 @@ pub async fn open(host: &Arc<Host>, channel: &str, options: Options) -> Result<O
                     }
                 };
                 tokio::select! { () = stop.cancelled() => {}, _ = async { tokio::join!(feed, drain(&host, &name, child, tx)) } => {} }
+                report(&host, &name, &tidy);
                 let _ = done.send(true);
             });
         }
     }
-    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None, port: 0 }, recipe))
+    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: None, port: 0 }, recipe);
+    Ok(Opened { why, known, ..opened })
+}
+
+/// Notes what was wrong with a source's stream, once it is closed.
+fn report(host: &Host, name: &str, tidy: &Tidy) {
+    let repairs = tidy.repairs();
+    if repairs != Default::default() {
+        host.log(&format!("{name} was put right on the way: {repairs}"));
+    }
+}
+
+/// Says why a stream is converted, and into what.
+fn explain_recipe(recipe: Recipe, transport: bool, probe: &tsprobe::Probe, options: &Options, encoder: &str) -> String {
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
+    let video = probe.video.map(|c| format!("{} video", c.name()));
+    let audio = probe.audio.first().map(|c| format!("{} sound", c.name()));
+    let list = |video: Option<String>, audio: Option<String>, word: &str| [video, audio].into_iter().flatten().collect::<Vec<_>>().join(word);
+    let cause = if options.convert {
+        let given: String = options.reason.as_deref().unwrap_or("it gave no reason").chars().take(200).collect();
+        let what = Some(list(video, audio, " and ")).filter(|w| !w.is_empty()).map_or_else(|| "the original".into(), |w| format!("the original {w}"));
+        format!("The player couldn’t use {what}: {}.", given.trim_end_matches('.'))
+    } else if !transport {
+        "The source sends something other than MPEG-TS, the only raw stream the player reads.".into()
+    } else {
+        format!("{here} can’t play {}.", list(video.filter(|_| recipe.video), audio.filter(|_| recipe.audio), " or "))
+    };
+    let into = list(recipe.video.then(|| format!("H.264 video ({encoder})")), recipe.audio.then(|| "AAC sound".into()), " and ");
+    format!("{cause} Converted to {into}.")
 }
 
 /// Which codecs the web player needs converted.
@@ -249,7 +299,7 @@ fn register(host: &Arc<Host>, mut stream: Stream, recipe: Option<Recipe>) -> Ope
     stream.port = port;
     streams.insert(token.clone(), stream);
     drop(streams);
-    Opened { url: format!("http://127.0.0.1:{port}/{}/{path}", host.key), token, kind, converted: recipe.map(Recipe::describe) }
+    Opened { url: format!("http://127.0.0.1:{port}/{}/{path}", host.key), token, kind, converted: recipe.map(Recipe::describe), why: None, known: false }
 }
 
 async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, options: &Options) -> Result<Opened, Failure> {
@@ -268,6 +318,8 @@ async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, op
         close(host, &playlist.token).await;
         return Err(Kind::Format.into());
     };
+    let why = explain_recipe(recipe, true, &tsprobe::Probe::default(), options, host.ffmpeg.encoder().await);
+    host.log(&format!("an HLS channel is converted. {why}"));
     let (tx, rx) = mpsc::channel(64);
     let (done, closed) = watch::channel(false);
     let task = (host.clone(), stop.clone());
@@ -275,7 +327,8 @@ async fn open_hls(host: &Arc<Host>, url: String, head: HeaderMap, slot: Slot, op
         tokio::select! { () = task.1.cancelled() => {}, () = drain(&task.0, "HLS", child, tx) => {} }
         let _ = done.send(true);
     });
-    Ok(register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token), port: 0 }, Some(recipe)))
+    let opened = register(host, Stream { stop, closed, body: Source::Bytes(Mutex::new(Some(rx))), parent: Some(playlist.token), port: 0 }, Some(recipe));
+    Ok(Opened { why: Some(why), ..opened })
 }
 
 /// Connects and reads just enough to know what the stream is.
@@ -333,7 +386,7 @@ async fn connect(host: &Host, url: &str, head: HeaderMap, others_open: bool) -> 
 }
 
 /// Forwards the source until it ends, stalls or nobody listens.
-async fn pump<E, F: std::future::Future<Output = Result<(), E>>>(mut response: reqwest::Response, send: impl Fn(Bytes) -> F) {
+async fn pump<E, F: std::future::Future<Output = Result<(), E>>>(mut response: reqwest::Response, mut send: impl FnMut(Bytes) -> F) {
     while let Ok(Ok(Some(chunk))) = timeout(STALLED, response.chunk()).await {
         if send(chunk).await.is_err() {
             break;
@@ -341,19 +394,62 @@ async fn pump<E, F: std::future::Future<Output = Result<(), E>>>(mut response: r
     }
 }
 
-/// Forwards FFmpeg's output and logs what it complained about.
-async fn drain(host: &Host, name: &str, mut child: tokio::process::Child, tx: mpsc::Sender<Bytes>) {
-    let mut stdout = child.stdout.take().expect("stdout is piped");
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let complaints = async {
-        let (mut kept, mut buffer) = (Vec::new(), [0; 1024]);
-        while let Ok(n @ 1..) = stderr.read(&mut buffer).await {
-            if kept.len() < 2048 {
-                kept.extend_from_slice(&buffer[..n]);
-            }
+/// FFmpeg's complaints, each kind once: a damaged source repeats a few of them
+/// all day, with other addresses and numbers.
+#[derive(Default)]
+struct Complaints {
+    kinds: Vec<String>,
+    total: u32,
+}
+
+impl Complaints {
+    const KINDS: usize = 12;
+
+    /// Takes one line and gives it back, tidied, if it is worth logging.
+    fn hear(&mut self, line: &str) -> Option<String> {
+        let line = line.trim();
+        if let Some(again) = line.strip_prefix("Last message repeated ") {
+            self.total = self.total.saturating_add(again.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(1));
+            return None;
         }
-        kept
-    };
+        if line.is_empty() {
+            return None;
+        }
+        self.total = self.total.saturating_add(1);
+        // "[h264 @ 0000014a70513040] no frame!" says where in memory; nobody needs that.
+        let said = line.split(' ').scan(false, |skip, word| {
+            let address = std::mem::replace(skip, word == "@");
+            Some(if word == "@" { None } else if address { word.find(']').map(|at| &word[at..]) } else { Some(word) })
+        });
+        let said = said.flatten().collect::<Vec<_>>().join(" ").replace(" ]", "]");
+        let kind: String = said.chars().filter(|c| !c.is_ascii_digit()).collect();
+        if self.kinds.len() >= Self::KINDS || self.kinds.contains(&kind) {
+            return None;
+        }
+        self.kinds.push(kind);
+        Some(said.chars().take(300).collect())
+    }
+}
+
+/// Logs them as they come, also when pictures do come out, and how many there were.
+async fn listen(host: Arc<Host>, name: String, stderr: tokio::process::ChildStderr) {
+    let (mut lines, mut line, mut heard) = (BufReader::new(stderr), Vec::new(), Complaints::default());
+    while let Ok(1..) = lines.read_until(b'\n', &mut line).await {
+        if let Some(said) = heard.hear(&String::from_utf8_lossy(&line)) {
+            host.log(&format!("{name}, converting: {said}"));
+        }
+        line.clear();
+    }
+    if heard.total as usize > heard.kinds.len() {
+        host.log(&format!("{name}, converting: {} complaints in all", heard.total));
+    }
+}
+
+/// Forwards FFmpeg's output.
+async fn drain(host: &Arc<Host>, name: &str, mut child: tokio::process::Child, tx: mpsc::Sender<Bytes>) {
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    // On its own, so that it still finishes when the stream is closed.
+    let complaints = tokio::spawn(listen(host.clone(), name.to_string(), child.stderr.take().expect("stderr is piped")));
     let output = async {
         let mut sent = 0usize;
         let mut buffer = vec![0; 64 * 1024];
@@ -367,9 +463,9 @@ async fn drain(host: &Host, name: &str, mut child: tokio::process::Child, tx: mp
         drop(tx);
         sent
     };
-    let (sent, complaints) = tokio::join!(output, complaints);
+    let (sent, _) = tokio::join!(output, complaints);
     if sent == 0 {
-        host.log(&format!("{name} was not converted: {}", String::from_utf8_lossy(&complaints).trim()));
+        host.log(&format!("{name} was not converted: nothing came out"));
     }
 }
 
@@ -505,6 +601,42 @@ mod tests {
         assert_eq!(choose(&probe(Some(Codec::Hevc), &[Codec::Ac3]), &able), None);
         let rejected = Options { convert: true, ..Default::default() };
         assert_eq!(choose(&probe(Some(Codec::H264), &[Codec::Aac]), &rejected), Some(Recipe { video: true, audio: true }));
+    }
+
+    #[test]
+    fn says_why_a_stream_is_converted() {
+        let explain = |probe: &tsprobe::Probe, transport: bool, options: &Options| {
+            let recipe = if transport { choose(probe, options).unwrap() } else { Recipe { video: true, audio: true } };
+            explain_recipe(recipe, transport, probe, options, "h264_mf")
+        };
+        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This PC" };
+        let plain = Options::default();
+        assert_eq!(explain(&probe(Some(Codec::Hevc), &[Codec::Aac]), true, &plain), format!("{here} can’t play HEVC video. Converted to H.264 video (h264_mf)."));
+        assert_eq!(explain(&probe(Some(Codec::H264), &[Codec::Ac3]), true, &plain), format!("{here} can’t play Dolby Digital sound. Converted to AAC sound."));
+        assert_eq!(explain(&probe(Some(Codec::Mpeg2), &[Codec::Mp2]), true, &plain), format!("{here} can’t play MPEG-2 video or MP2 sound. Converted to H.264 video (h264_mf) and AAC sound."));
+        assert!(explain(&tsprobe::Probe::default(), false, &plain).starts_with("The source sends something other than MPEG-TS"));
+        let refused = |reason: Option<&str>| Options { convert: true, reason: reason.map(Into::into), ..Default::default() };
+        let vegas = probe(Some(Codec::H264), &[Codec::Aac]);
+        assert_eq!(
+            explain(&vegas, true, &refused(Some("no picture after 18 seconds."))),
+            "The player couldn’t use the original H.264 video and AAC sound: no picture after 18 seconds. Converted to H.264 video (h264_mf) and AAC sound."
+        );
+        assert!(explain(&tsprobe::Probe::default(), true, &refused(None)).starts_with("The player couldn’t use the original: it gave no reason."));
+        assert!(explain(&vegas, true, &refused(Some(&"x".repeat(5000)))).len() < 500);
+    }
+
+    #[test]
+    fn logs_each_complaint_once() {
+        let mut heard = Complaints::default();
+        assert_eq!(heard.hear("[h264 @ 00000159ce50dc40] non-existing PPS 0 referenced\r\n").unwrap(), "[h264] non-existing PPS 0 referenced");
+        assert_eq!(heard.hear("    Last message repeated 3 times"), None);
+        assert_eq!(heard.hear("[h264 @ 00000159ce9f8480] non-existing PPS 1 referenced"), None);
+        assert_eq!(heard.hear("[vist#0:0/h264 @ 00000159cc5dd040] [dec:h264 @ 00000159cea07e00] Decoding error: Invalid data").unwrap(), "[vist#0:0/h264] [dec:h264] Decoding error: Invalid data");
+        assert_eq!(heard.hear(""), None);
+        assert_eq!(heard.total, 6);
+        // A source with something new to say every time can't fill the log.
+        let logged = (0..500).filter(|n| heard.hear(&format!("trouble {}", "a".repeat(*n))).is_some()).count();
+        assert_eq!(logged, Complaints::KINDS - 2);
     }
 
     #[test]

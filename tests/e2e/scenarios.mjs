@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { sleep, until } from './cdp.mjs'
 import { TARGETS } from './targets.mjs'
-import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, moving, openChannel, openSearch, pointAt, press, text, video, walls } from './steps.mjs'
+import { addHarbour, count, fill, firstRun, focusCard, has, keys, KEY, loudness, moving, openChannel, openSearch, pointAt, press, text, video, walls } from './steps.mjs'
 
 const focusedName = (page) => page.eval(`document.activeElement && document.activeElement.getAttribute('aria-label') || ''`)
 
@@ -152,6 +152,25 @@ export const scenarios = {
     await shot('hover')
     await page.mouse('mouseMoved', 960, 300)
     await until('the preview to stop when the mouse leaves', async () => (await mock.stats()).open === 0, 3000)
+    // The corner player's buttons: icons, with their names for the tooltip.
+    const names = (sound) => [sound, ...(kind === 'windows' || kind === 'mac' ? ['Picture in picture'] : []), 'Stop']
+    await openChannel(page, 'Harbour News')
+    await moving(page, '.theatre')
+    await press(page, 'Mini player', '.theatre')
+    await moving(page, '.dock')
+    await page.mouse('mouseMoved', 900, 300); await page.mouse('mouseMoved', 960, 340)
+    const corner = () => page.eval(`[].slice.call(document.querySelectorAll('.dock__bar button')).map((b) => { const r = b.getBoundingClientRect(); return { name: b.title, said: b.getAttribute('aria-label'), words: b.innerText.trim(), icon: !!b.querySelector('svg'), x: r.left + r.width / 2, y: r.top + r.height / 2 } })`)
+    const clickOn = async (name) => { const b = (await corner()).find((x) => x.name === name); assert.ok(b, `a "${name}" button`); await page.click(b.x, b.y); await sleep(300) }
+    await until('the corner buttons', async () => (await corner()).length === names('Mute').length)
+    for (const b of await corner()) assert.ok(b.icon && !b.words && b.name && b.name === b.said, JSON.stringify(b))
+    await shot('corner')
+    await clickOn('Mute')
+    assert.deepEqual((await corner()).map((b) => b.name), names('Unmute'))
+    await shot('corner-muted')
+    await clickOn('Unmute')
+    assert.deepEqual((await corner()).map((b) => b.name), names('Mute'))
+    await clickOn('Stop')
+    await until('the corner to close', async () => !(await has(page, '.dock')) && (await mock.stats()).open === 0, 5000)
     await press(page, 'Settings', '.header')
     await press(page, 'Viewing', '.side')
     await page.eval(`document.querySelector('.settings [role=switch]').click()`)
@@ -206,10 +225,10 @@ export const scenarios = {
     await shot('guide')
   },
 
-  async 'several channels at once'({ page, mock, shot, note, decoders, kind }) {
+  async 'several channels at once'({ page, mock, shot, note, together, kind }) {
     if (page.codecs === false) return note('needs video codecs')
     await firstRun(page)
-    if (decoders === 1) {
+    if (together === 1) {
       await addHarbour(page, mock)
       assert.equal(await has(page, '.header [aria-label="Multiview"]'), false)
       return note('one decoder: multiview is not offered')
@@ -258,6 +277,14 @@ export const scenarios = {
     await page.key('ArrowRight')
     assert.equal(await ring(), 2)
     await until('sound to follow', async () => (await heard()).join() === '2')
+    if (kind === 'webos') {
+      // The TV's own player does one channel; Coax decodes the other, sound included.
+      assert.deepEqual([await count(page, '.theatre .tile video'), await count(page, '.theatre .tile canvas')], [1, 1])
+      await page.eval(`(() => { const { start } = AudioBufferSourceNode.prototype; window.laid = { seconds: 0, loud: 0 }; AudioBufferSourceNode.prototype.start = function (at) { laid.seconds += this.buffer.duration; laid.loud = Math.max(laid.loud, ...this.buffer.getChannelData(0)); return start.call(this, at) } })()`)
+      await sleep(3000)
+      const laid = await page.eval('window.laid')
+      assert.ok(laid.seconds > 2.5 && laid.seconds < 4 && laid.loud > 0.001, `its sound is played: ${JSON.stringify(laid)}`)
+    }
     await sleep(400)
     await shot('controls')
     if (kind !== 'android') {
@@ -276,6 +303,21 @@ export const scenarios = {
     await page.key('Escape')
     await until('all of them again', () => has(page, '.wall--many'))
     assert.equal((await mock.stats()).total, total, 'nothing had to reconnect')
+    if (kind === 'webos') {
+      // The channel Coax decodes goes on while the other one covers it.
+      await page.key('ArrowLeft')
+      await page.key('Enter')
+      await sleep(1000)
+      const hidden = await video(page, '.theatre .tile:nth-child(2)')
+      await sleep(5000)
+      const later = await video(page, '.theatre .tile:nth-child(2)')
+      note(`out of sight: ${later.frames - hidden.frames} pictures in 5 s`)
+      assert.ok(later.frames > hidden.frames + 20 && later.time > hidden.time + 4, 'it goes on out of sight')
+      await page.key('Escape')
+      await until('both again', () => has(page, '.wall--many'))
+      await page.key('ArrowRight')
+      assert.equal((await mock.stats()).total, total, 'and it never reconnected')
+    }
     // Browsing keeps them all in the corner.
     await page.key('ArrowDown'); await page.key('ArrowDown'); await page.key('ArrowDown')
     await press(page, 'TV guide', '.wallbar')
@@ -291,13 +333,103 @@ export const scenarios = {
     assert.equal(end.peak, most, 'one connection for each channel')
     await page.key('Escape'); await page.key('Escape')
     await until('the corner after Back', () => has(page, '.dock'))
-    await page.eval(`(() => { const b = [].slice.call(document.querySelectorAll('.dock button')).find((x) => x.innerText.trim() === 'Stop'); if (b) b.click() })()`)
+    await page.eval(`(() => { const b = [].slice.call(document.querySelectorAll('.dock button')).find((x) => x.getAttribute('aria-label') === 'Stop'); if (b) b.click() })()`)
     // Back retraces the pages first, and stops them at the end of the way.
     for (let i = 0; i < 6 && (await has(page, '.dock')); i++) { await page.key('Escape'); await sleep(400) }
     assert.equal(await has(page, '.dock'), false)
     // The card Back returned to starts its preview; leaving the cards ends that too.
     await page.key('Escape')
     await until('everything to close', async () => (await mock.stats()).open === 0, 8000)
+  },
+
+  async 'picture in picture'({ page, mock, shot, note, kind }) {
+    if (page.codecs === false) return note('needs video codecs')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    await openChannel(page, 'Harbour News')
+    await moving(page, '.theatre')
+    if (kind !== 'windows' && kind !== 'mac') {
+      await page.key('p')
+      assert.equal(await has(page, '[aria-label="Picture in picture"], .pip'), false)
+      return note('only a computer has it')
+    }
+    if (kind === 'windows') await page.send('Emulation.clearDeviceMetricsOverride')
+    await sleep(500)
+    const room = () => page.eval('[innerWidth, innerHeight]')
+    const [big, was] = [await room(), await page.window()]
+    assert.equal(was.onTop, false)
+    const { total } = await mock.stats()
+    const small = () => until('the small window', async () => (await has(page, '.pip')) && (await room())[0] < 600)
+    const full = () => until('the full window', async () => !(await has(page, '.pip')) && String(await room()) === String(big))
+    await press(page, 'Picture in picture', '.theatre')
+    await small()
+    assert.deepEqual(await room(), [480, 270])
+    const now = await page.window()
+    assert.equal(now.onTop, true, 'above the other windows')
+    assert.notEqual(now.bare, false, "no buttons of the system's over the picture")
+    const screen = await page.eval('[screen.availLeft + screen.availWidth, screen.availTop + screen.availHeight, devicePixelRatio]')
+    // Windows counts in its own pixels, a Mac in points.
+    const unit = kind === 'windows' ? screen[2] : 1
+    const gaps = [screen[0] - (now.left + now.width) / unit, screen[1] - (now.top + now.height) / unit]
+    note(`${gaps.map(Math.round).join(' and ')} from the corner of the screen`)
+    assert.ok(gaps.every((gap) => gap >= 0 && gap < 60), `in the corner of the screen, clear of the taskbar: ${JSON.stringify([now, screen])}`)
+    await moving(page, '.pip')
+    assert.equal((await mock.stats()).total, total, 'nothing reconnected')
+    // The controls are there when the mouse is, and leave the picture alone otherwise.
+    const shown = () => page.eval(`getComputedStyle(document.querySelector('.pip__top')).opacity`)
+    await until('the controls to go', async () => (await shown()) === '0')
+    await shot('small')
+    const point = async () => { await page.mouse('mouseMoved', 200, 120); await page.mouse('mouseMoved', 240, 130) }
+    await point()
+    await until('the controls', async () => (await shown()) === '1')
+    await shot('controls')
+    const tool = async (label) => {
+      const [x, y] = await page.eval(`(() => { const b = document.querySelector('.pip [aria-label="${label}"]').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2] })()`)
+      await page.click(x, y)
+    }
+    await tool('Mute')
+    await until('silence', async () => (await video(page, '.pip')).muted)
+    await tool('Unmute')
+    await until('sound', async () => !(await video(page, '.pip')).muted)
+    await tool('Pause')
+    await until('a pause', () => has(page, '.pip [aria-label="Play"]'))
+    await tool('Play')
+    // Another channel, by mouse and by key, in the same small window.
+    const name = await text(page, '.pip__top span')
+    await tool('Next channel')
+    await until('another channel', async () => (await text(page, '.pip__top span')) !== name)
+    await moving(page, '.pip')
+    assert.deepEqual(await room(), [480, 270])
+    await page.key('PageUp')
+    await until('the first channel', async () => (await text(page, '.pip__top span')) === name)
+    await moving(page, '.pip')
+    // Back to the player as it was, in the window as it was.
+    await tool('Back to Coax')
+    await full()
+    assert.deepEqual(await page.window(), was)
+    await moving(page, '.theatre')
+    // From the corner player, and by key.
+    await press(page, 'Mini player', '.theatre')
+    await until('the corner', () => has(page, '.dock'))
+    const spot = await page.eval(`document.querySelector('.grid').scrollTop`)
+    await page.key('p')
+    await small()
+    await moving(page, '.pip')
+    await page.key('Escape')
+    await full()
+    assert.ok(await has(page, '.dock'), 'the corner player again')
+    assert.equal(await page.eval(`document.querySelector('.grid').scrollTop`), spot)
+    await moving(page, '.dock')
+    // Stopping it gives the stream back and leaves Coax out of the way, ready to be opened at its old size.
+    await page.key('p')
+    await small()
+    assert.equal((await page.window()).onTop, true)
+    await point()
+    await tool('Stop')
+    await until('it to go', async () => !(await has(page, '.pip, .dock, .theatre')))
+    await until('the stream to close', async () => (await mock.stats()).open === 0)
+    const left = await until('Coax to step aside', async () => { const w = await page.window(); return w.away && w })
+    assert.equal(left.onTop, false)
   },
 
   async 'the window has its own title bar'({ page, mock, shot, note, kind }) {
@@ -380,7 +512,42 @@ export const scenarios = {
     assert.equal((await mock.stats()).rejected, 0)
   },
 
-  async 'conversion on a PC without HEVC or Dolby'({ page, mock, note, kind }) {
+  async 'a source whose stream arrives in a state'({ page, mock, note, kind }) {
+    if (!['windows', 'mac', 'webos'].includes(kind)) return note('Android plays streams as they come')
+    await firstRun(page)
+    await addHarbour(page, mock)
+    // Apple's decoder gives up on a damaged picture, so a Mac gets the clocks first and the lost bytes after.
+    await mock.control(`control?provider=harbour&spoil${kind === 'mac' ? '=clocks' : ''}`)
+    const asked = Date.now()
+    await openChannel(page, 'Meridian One')
+    await moving(page, '.theatre', 7000)
+    note(`playing after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
+    // Long enough for the clocks to part twice more and bytes to go missing four times.
+    const from = (await video(page, '.theatre')).time
+    const began = Date.now()
+    await sleep(17000)
+    const played = (await video(page, '.theatre')).time - from
+    const passed = (Date.now() - began) / 1000
+    note(`played ${played.toFixed(1)} s in ${passed.toFixed(1)} s`)
+    assert.ok(played > passed - 2, 'it keeps playing')
+    assert.doesNotMatch(await text(page, '.osd__tags'), /onverted/)
+    assert.equal((await mock.stats()).total, 1, 'without asking the source again')
+    // Safari's engine doesn't let a page listen to a stream.
+    if (kind !== 'mac') {
+      const loudest = await loudness(page, '.theatre')
+      note(`sound up to ${loudest.toFixed(3)}`)
+      assert.ok(loudest > 0.005, 'its sound is heard')
+      return
+    }
+    await mock.control('control?provider=harbour&spoil=bytes')
+    await openChannel(page, 'Harbour News')
+    await moving(page, '.theatre', 7000)
+    await until('a new connection after a damaged picture', async () => (await mock.stats()).total > 2, 15000)
+    await moving(page, '.theatre', 7000)
+    assert.doesNotMatch(await text(page, '.osd__tags'), /onverted/)
+  },
+
+  async 'conversion on a PC without HEVC or Dolby'({ page, mock, shot, note, kind }) {
     if (kind !== 'windows' && kind !== 'mac') return note('only the desktop apps convert')
     await firstRun(page)
     await addHarbour(page, mock)
@@ -392,7 +559,24 @@ export const scenarios = {
       assert.ok(v.sound > 0)
       note(`${name}: ${v.width}x${v.height}, ${(await text(page, '.osd__tags')).replace(/\s+/g, ' ')}`)
       assert.equal((await mock.stats()).open, 1)
+      assert.equal(await has(page, '.osd__why'), false, 'the reason stays out of the way until asked for')
     }
+    // Asked for, the player also says why, for the channel that is on.
+    await press(page, 'Mini player', '.theatre')
+    await press(page, 'Settings', '.header')
+    await press(page, 'Viewing')
+    const explain = (then) => page.eval(`[...document.querySelectorAll('[role=switch]')].find((e) => /Explain conversions/.test(e.innerText))?.${then}`)
+    const explains = () => explain(`getAttribute('aria-checked')`)
+    await until('the setting, off to begin with', async () => (await explains()) === 'false')
+    await explain('click()')
+    await until('the setting', async () => (await explains()) === 'true')
+    await shot('setting')
+    await openChannel(page, 'Check: HEVC video')
+    await moving(page, '.theatre', 25000)
+    await until('the reason', async () => /This (PC|Mac) can’t play HEVC video\. Converted to H\.264 video \(\w+\)\./.test(await text(page, '.osd__why')))
+    assert.match(await text(page, '.osd__tags'), /Converted for this (PC|Mac)/)
+    note(await text(page, '.osd__why'))
+    await shot('reason')
     await page.key('MediaStop')
     await until('the source to be released', async () => (await mock.stats()).open === 0, 5000)
   },
@@ -665,6 +849,17 @@ export const scenarios = {
     await sleep(5500)
     assert.ok(await has(page, '.theatre'), 'the answer kept it on')
     assert.equal(await notice(), '')
+    if (kind === 'windows' || kind === 'mac') {
+      // The small window asks too. A mouse busy elsewhere is no answer, so it says what is.
+      await page.key('p')
+      await until('the small window', () => has(page, '.pip'))
+      await wait(page, 29.2)
+      await until('the question there', async () => /Point at this window/.test(await text(page, '.pip .toast')), 8000)
+      await page.mouse('mouseMoved', 100, 100); await page.mouse('mouseMoved', 140, 110)
+      await until('the question to go', async () => (await notice()) === '')
+      await page.key('Escape')
+      await until('the player', () => has(page, '.theatre'))
+    }
     await wait(page, 30)
     await until('it to stop', async () => !(await has(page, '.theatre')), 8000)
     assert.match(await notice(), /sleep timer stopped/)
