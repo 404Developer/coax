@@ -246,6 +246,7 @@ Page custom StartPage StartPageLeave
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ProgressPage
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ProgressPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 Page custom FinishPage FinishPageLeave
 
@@ -256,7 +257,9 @@ FunctionEnd
 ; Uninstaller pages
 UninstPage custom un.StartPage un.StartPageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ProgressPage
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ProgressPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
+UninstPage custom un.LastPage
 
 ;Languages
 ; PageReinstall reads the misspelled `choowHowToInstall` as a fallback, and makensis warns
@@ -637,13 +640,8 @@ Section Uninstall
     !insertmacro NSIS_HOOK_POSTUNINSTALL
   !endif
 
-  ; Auto close if passive mode or updating
-  ${If} $PassiveMode = 1
-  ${OrIf} $UpdateMode = 1
-    SetAutoClose true
-  ${ElseIfNot} ${Silent}
-    Call un.Removed
-  ${EndIf}
+  ; On to the last page, which passive mode skips
+  SetAutoClose true
 SectionEnd
 
 !if "${INSTALLMODE}" == "both"

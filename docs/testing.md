@@ -6,7 +6,7 @@ app has played with sound on one.
 
 | | Tested on | Not tested |
 | --- | --- | --- |
-| Windows | The app, and the new installer: install, update, reinstall, an older version over a newer one, removal with and without the saved data, and its silent modes, Windows 11 | Windows 10, other graphics cards, the installer on screens scaled above 100% |
+| Windows | The app, and the new installer: install, update, reinstall, an older version over a newer one, removal with and without the saved data, and its silent modes, Windows 11. After 0.3.1 its new look went through the same, and a failed install and removal, the keyboard, and its layout at 150% and 200% | Windows 10, other graphics cards, the installer on a screen that really is scaled above 100%, a screen reader |
 | Mac | The app, driven end to end with an invisible, muted window, macOS 27 on Apple silicon | Sound by ear, full screen, older versions of macOS, Intel Macs, installing from the disk image |
 | Android TV | Android 14 TV emulator with remote key events, software video decoding. The signed release was also installed as an update to 0.2.0 and started. (0.2.0 was tested on Android 16.) | Real TVs and boxes, their hardware decoders, Dolby passthrough |
 | LG webOS | The packaged files in Chromium 68 (webOS 5), Chromium 79 (webOS 6) and current Edge | Any TV or LG's simulator, the TV's own video pipeline, installing the `.ipk`, the relay started by webOS itself |

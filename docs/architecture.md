@@ -86,6 +86,11 @@ button that is clicked, so `ui/src/platform/mac.ts` does, or the arrow keys woul
 the `/S` and `/P` switches work as before. The note at the top of the template says which Tauri version to
 compare it with when updating Tauri. `node tools/installer-art.mjs` redraws its pictures.
 
+Windows' own drawing leaves curves jagged, so `coax.nsh` draws text and buttons at four times their size and
+shrinks them. Each is a picture lying over the real control, which still answers the mouse, the keyboard and
+screen readers. The font is the app's, loaded for the installer's window only;
+`python tools/installer-fonts.py` makes its files.
+
 ## Updates
 
 A minute after it starts, and once a day after that, Coax reads `latest.json` from the newest release on
